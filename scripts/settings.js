@@ -630,7 +630,7 @@ Hooks.once("init", () => {
     scope: "world",
     config: true,
     type: Boolean,
-    default: true,
+    default: false,
     requiresReload: false
   });
 
@@ -640,7 +640,7 @@ Hooks.once("init", () => {
     scope: "world",
     config: true,
     type: Boolean,
-    default: true,
+    default: false,
     requiresReload: false
   });
 
@@ -769,8 +769,8 @@ Hooks.once("init", () => {
     scope: "world",
     config: true,
     type: Number,
-    default: 0.5,
-    range: { min: 0, max: 1.5, step: 0.05 },
+    default: 0.1,
+    range: { min: 0, max: 1.5, step: 0.01 },
     requiresReload: false,
     onChange: () => globalThis.GinzzzuPortraits?.applyPortraitBreathing?.()
   });

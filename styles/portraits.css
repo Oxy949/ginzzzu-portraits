@@ -173,33 +173,13 @@
 #ginzzzu-portrait-layer .ginzzzu-portrait-wrapper.ginzzzu-portrait-dragging {
   z-index: 2000000 !important;
   cursor: grabbing;
+  will-change: transform;
   transition:
-    --ginzzzu-flip-scale-x var(--ginzzzu-flip-duration, 450ms) var(--ginzzzu-flip-easing, ease-out) !important;
-}
-
-#ginzzzu-portrait-layer .ginzzzu-portrait-wrapper.ginzzzu-portrait-remote-dragging {
-  transition:
-    --ginzzzu-drag-x var(--ginzzzu-remote-drag-duration, 90ms) linear,
-    --ginzzzu-drag-y var(--ginzzzu-remote-drag-duration, 90ms) linear,
-    --ginzzzu-drag-lift var(--ginzzzu-remote-drag-duration, 90ms) linear,
-    --ginzzzu-drag-tilt var(--ginzzzu-remote-drag-duration, 90ms) linear,
-    --ginzzzu-drag-scale var(--ginzzzu-remote-drag-duration, 90ms) linear,
     --ginzzzu-flip-scale-x var(--ginzzzu-flip-duration, 450ms) var(--ginzzzu-flip-easing, ease-out) !important;
 }
 
 #ginzzzu-portrait-layer .ginzzzu-portrait-wrapper.ginzzzu-portrait-remote-dragging {
   cursor: default;
-}
-
-#ginzzzu-portrait-layer .ginzzzu-portrait-wrapper.ginzzzu-portrait-dragging > img {
-  filter:
-    drop-shadow(0 22px 34px rgba(0,0,0,0.72))
-    brightness(var(--tone-brightness,1))
-    contrast(var(--tone-contrast,1))
-    saturate(var(--tone-saturate,1))
-    hue-rotate(var(--tone-blue-pre-hue,0deg))
-    sepia(var(--tone-blue-tint,0))
-    hue-rotate(var(--tone-blue-post-hue,0deg)) !important;
 }
 
 #ginzzzu-portrait-layer .ginzzzu-portrait-wrapper.ginzzzu-portrait-drag-target::after {

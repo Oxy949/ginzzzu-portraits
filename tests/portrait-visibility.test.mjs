@@ -67,7 +67,7 @@ test("deleting a world actor closes its portrait and clears its pose", () => {
   let remove;
   vm.runInNewContext(source.slice(start, end), {
     Hooks: { on: (_, fn) => { remove = fn; } }, activePortraitDrag: null,
-    portraitManualTransforms: poses, closeLocalPortrait: id => closed.push(id)
+    scenePoses: new Map([["scene", poses]]), closeLocalPortrait: id => closed.push(id)
   });
   remove({ id: "a", isToken: true });
   assert.ok(poses.has("a"));

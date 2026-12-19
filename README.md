@@ -58,6 +58,12 @@ In the module settings, the GM can open **Hide portraits for selected players**,
 - **Use the mouse wheel while dragging** to scale the portrait.
 - **Hold the configured transform key** while dragging to adjust scale and tilt without changing the reorder target. Default: `Alt`.
 
+## Synchronized portrait movement
+
+On the same scene, clients use the active GM’s window size, sidebar width and effective portrait height to fit the row. Each screen reproduces the relative position, height, scale and tilt while keeping the original image proportions. On a narrower screen the art can overlap more. The GM's personal height is the reference when the forced world height is off. Without a GM reference, clients use their own layout.
+
+Drag previews are limited to about 30 messages per second. Releasing a portrait sends its final pose immediately. Turning off **Animate portrait dragging** still synchronizes the result. Manual poses are held per scene during the session. A player joining the scene receives the active GM's current poses. The module does not write movement frames to scene or actor documents.
+
 ## Emotion panel
 You can now assign expressive emotional states to any portrait. Check settings to switch on/off and allow players to use it.
 Supported emotions include:
@@ -102,7 +108,9 @@ In **Visual novel mode**, portraits stand on one shared floor before individual 
 - Right-click an actor in the **Actors** list (top-right panel) and select **“Show portrait”**, or use the top-right button in the character sheet to instantly display the portrait.
 - Use `Settings` to configure the module to your preferences.
 
-The NPC rail, player panel, and favorites render only visible cards with a small scroll buffer. Filtering and sorting still use the complete actor list; offscreen actors create no card or image elements. Preview images load lazily and decode asynchronously. Name labels are measured before styles are written, and drag frames measure only moving portraits. These paths avoid repeated layout work as the number of characters grows.
+The NPC rail, player panel, and favorites render only visible cards with a small scroll buffer. Filtering and sorting still use the complete actor list. The dock and active portrait strip share 256 × 256 thumbnails. A background worker processes one image at a time and crops from the top center. Hovering highlights the card border. Full-screen portraits and token art keep their original resolution.
+
+The browser caches up to 1,024 thumbnails in IndexedDB for 24 hours. Changing the image path or switching to a different emotion image selects its own preview immediately. If you replace a file at the same path, its old preview may remain until the cache expires and the card reloads. SVG icons and images the browser cannot resize (for example, external art with restricted cross-origin access) use their original URLs.
 
 Scrolling keeps overlapping cards and their images mounted, inserts only incoming cards, and avoids forced layout after DOM updates. Each wheel event is handled once; player and favorite panels apply wheel deltas immediately without restarting smooth-scroll animations.
 

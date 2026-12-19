@@ -6,6 +6,7 @@ import { getPortraitVerticalOffsetPx, resolvePortraitOffsets } from "../core/por
 import { getPortraitHeightMultiplier, resolvePortraitHeights } from "../core/portraitHeights.js";
 import { portraitImageChangesRowFit, resolvePortraitAspectRowFit, resolvePortraitRowFit } from "../core/portraitRowFit.js";
 import { getPortraitTransformAnchor, getPortraitTransformPivotOffset } from "../core/portraitTransformPivot.js";
+import { decodePortraitPose, encodePortraitPose, projectPortraitOffsets, validPortraitViewport } from "../core/portraitSync.js";
 import {
   PORTRAIT_KEYBINDINGS,
   isPortraitControlKeyActive
@@ -353,7 +354,10 @@ const FRAME = {
       if (!animation) continue;
       try {
         if (suspended && animation.playState === "running") animation.pause();
-        else if (!suspended && animation.playState === "paused") animation.play();
+        else if (!suspended && animation.playState === "paused") {
+          animation.play();
+          alignPortraitBreathing(animation, animation.effect.getTiming().duration);
+        }
       } catch (e) {}
     }
   }
@@ -428,7 +432,13 @@ const FRAME = {
     wrapper.style.removeProperty("--ginzzzu-breathe-scale");
   }
 
-  function applyPortraitBreathingToWrapper(wrapper, settings, total, { reroll = false } = {}) {
+  function alignPortraitBreathing(animation, duration) {
+    // Foundry already synchronizes its clock. No per-frame network traffic.
+    const now = game.time?.serverTime ?? Date.now();
+    animation.currentTime = now % duration;
+  }
+
+  function applyPortraitBreathingToWrapper(wrapper, settings, total) {
     if (!wrapper) return;
     const speedMultiplier = getPortraitBreathingMultiplier(wrapper.dataset.actorId);
     if (!settings?.enabled || speedMultiplier <= 0) {
@@ -436,8 +446,10 @@ const FRAME = {
       return;
     }
 
-    if (reroll || !wrapper.dataset.breathSeed) {
-      wrapper.dataset.breathSeed = String(Math.random());
+    if (!wrapper.dataset.breathSeed) {
+      let hash = 0;
+      for (const char of wrapper.dataset.actorId) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
+      wrapper.dataset.breathSeed = String((hash >>> 0) / 4294967296);
     }
 
     const seed = clampNumber(wrapper.dataset.breathSeed, 0, 1, 0);
@@ -476,6 +488,7 @@ const FRAME = {
           easing: "ease-in-out"
         }
       );
+      alignPortraitBreathing(wrapper[PORTRAIT_BREATHING_ANIMATION_KEY], durationMs);
       if (isTextEntryElement(document.activeElement)) {
         wrapper[PORTRAIT_BREATHING_ANIMATION_KEY].pause();
       }
@@ -492,14 +505,14 @@ const FRAME = {
     const wrappers = Array.from(root.querySelectorAll(".ginzzzu-portrait-wrapper"));
     const settings = getPortraitBreathingSettings();
     wrappers.forEach(wrapper => {
-      applyPortraitBreathingToWrapper(wrapper, settings, wrappers.length, options);
+      applyPortraitBreathingToWrapper(wrapper, settings, wrappers.length);
     });
   }
 
   // ---- DOM HUD внутри #interface ----
   function getDomHud() {
     // Check if portraits are disabled for this client
-    if (portraitsHiddenForCurrentUser()) {
+    if (portraitsHidden ?? portraitsHiddenForCurrentUser()) {
       return null;
     }
 
@@ -716,19 +729,19 @@ const FRAME = {
     }
   }
 
-  function getPortraitOffsets(width = Math.max(document.documentElement.clientWidth || 0, window.innerWidth || 0)) {
+  function getPortraitOffsets(width = window.innerWidth, height = window.innerHeight, sidebarWidth = getSidebarWidth()) {
     const read = key => {
       try { return game.settings.get(MODULE_ID, key); }
       catch (_) { return 0; }
     };
     return resolvePortraitOffsets({
       width,
-      height: Math.max(document.documentElement.clientHeight || 0, window.innerHeight || 0),
+      height,
       leftPercent: read("portraitLeftOffsetPercent"),
       rightPercent: read("portraitRightOffsetPercent"),
       bottomPercent: read("portraitBottomOffsetPercent"),
       legacyBottomPx: getLegacyBottomOffsetPx(),
-      sidebarWidth: getSidebarWidth(),
+      sidebarWidth,
       sidePaddingPx: FRAME.sidePadPx,
       targetBand: FRAME.targetBand
     });
@@ -764,12 +777,88 @@ const FRAME = {
   let namePositionFrame = null;
   let namePositionsFullUpdateRequested = false;
   let nameFollowUntil = 0;
-  let lastPortraitDragSocketAt = 0;
+  let gmPortraitViewport = null;
+  let portraitSceneId;
   const remotePortraitDrags = new Map();
   const pendingRemoteSwapDrags = new Map();
-  const portraitManualTransforms = new Map();
+  const scenePoses = new Map();
+  let portraitManualTransforms = new Map();
   const portraitManualZIndexes = new Map();
   let portraitLayerOrder = [];
+
+  function localViewport() {
+    return { width: Math.max(1, window.innerWidth), height: Math.max(1, window.innerHeight) };
+  }
+
+  function layoutViewport() {
+    return {
+      ...localViewport(), dpr: globalThis.devicePixelRatio || 1,
+      sidebarWidth: Math.min(window.innerWidth, getSidebarWidth()),
+      portraitHeight: game.settings.get(MODULE_ID,
+        game.settings.get(MODULE_ID, "gmForcePortraitHeight") ? "gmPortraitHeight" : "portraitHeight")
+    };
+  }
+
+  function isLayoutGM() {
+    return game.user?.isGM && (!game.users?.activeGM || game.users.activeGM.id === game.user.id);
+  }
+
+  // Exchange layout metrics on scene/viewport changes only. Pointer packets
+  // contain just the dragged actor's pose and never trigger a row layout.
+  function sendPortraitLayout({ recipient, snapshot = false } = {}) {
+    if (!isLayoutGM() || !game.socket) return;
+    game.socket.emit(`module.${MODULE_ID}`, {
+      type: "portraitLayout", userId: game.user.id, sceneId: canvas?.scene?.id,
+      recipient, viewport: layoutViewport(),
+      poses: snapshot ? Array.from(portraitManualTransforms) : undefined,
+      layers: snapshot ? portraitLayerOrder.slice() : undefined
+    });
+  }
+
+  function syncPortraitScene() {
+    const sceneId = canvas?.scene?.id;
+    if (portraitSceneId !== sceneId || !scenePoses.has(sceneId)) {
+      if (activePortraitDrag) finishPortraitDrag(null, { cancelled: true });
+      for (const state of remotePortraitDrags.values()) clearPortraitDragVisual(state);
+      remotePortraitDrags.clear();
+      for (const id of pendingRemoteSwapDrags.keys()) clearPendingRemoteSwapDrag(id);
+      pendingSharedPortraitSequence = null;
+      portraitSceneId = sceneId;
+      portraitManualTransforms = scenePoses.get(sceneId) ?? new Map();
+      scenePoses.set(sceneId, portraitManualTransforms);
+    }
+    gmPortraitViewport = null;
+    if (isLayoutGM()) sendPortraitLayout({ snapshot: true });
+    else game.socket?.emit?.(`module.${MODULE_ID}`, {
+      type: "requestPortraitLayout", userId: game.user.id, sceneId
+    });
+  }
+
+  function receivePortraitLayout(data) {
+    if (data.sceneId !== canvas?.scene?.id || data.userId === game.user.id) return;
+    if (data.type === "requestPortraitLayout") {
+      if (isLayoutGM() && game.users.get(data.userId)) {
+        sendPortraitLayout({ recipient: data.userId, snapshot: true });
+      }
+      return;
+    }
+    if (data.recipient && data.recipient !== game.user.id) return;
+    if (!data.userId || data.userId !== game.users?.activeGM?.id || !validPortraitViewport(data.viewport)) return;
+    gmPortraitViewport = data.viewport;
+    if (Array.isArray(data.layers)) {
+      portraitLayerOrder = normalizePortraitSequence(data.layers).filter(id => game.actors.get(id));
+    }
+    if (Array.isArray(data.poses)) {
+      const local = localViewport();
+      portraitManualTransforms.clear();
+      for (const entry of data.poses) {
+        if (!Array.isArray(entry)) continue;
+        const [id, pose] = entry;
+        if (game.actors.get(id) && decodePortraitPose(pose, local)) portraitManualTransforms.set(id, pose);
+      }
+    }
+    relayoutDomHud();
+  }
 
   function scheduleNamePositionsUpdate(movingOnly = false) {
     if (movingOnly !== true) namePositionsFullUpdateRequested = true;
@@ -924,7 +1013,7 @@ const FRAME = {
       y: Number.isFinite(y) ? Math.round(y * 100) / 100 : 0,
       tilt: hasTilt && Number.isFinite(tilt) ? Math.round(clampPortraitTilt(tilt) * 100) / 100 : 0,
       scale: hasScale && Number.isFinite(scale)
-        ? Math.round(clampPortraitScale(scale) * 1000) / 1000
+        ? Math.round(clampPortraitScale(scale) * 1e6) / 1e6
         : 1
     };
   }
@@ -935,7 +1024,7 @@ const FRAME = {
   }
 
   function getPortraitManualTransform(actorId) {
-    return normalizePortraitManualTransform(portraitManualTransforms.get(actorId));
+    return normalizePortraitManualTransform(decodePortraitPose(portraitManualTransforms.get(actorId), localViewport()));
   }
 
   function getAppliedPortraitManualTransform(wrapper, actorId = wrapper?.dataset?.actorId) {
@@ -983,8 +1072,9 @@ const FRAME = {
       .filter(Boolean);
     const currentSet = new Set(currentIds);
 
+    // A joining client may receive the GM's stack before all images decode.
     portraitLayerOrder = normalizePortraitSequence(portraitLayerOrder)
-      .filter(actorId => currentSet.has(actorId));
+      .filter(actorId => currentSet.has(actorId) || pendingPortraitOpens.has(actorId));
 
     for (const actorId of currentIds) {
       if (!portraitLayerOrder.includes(actorId)) portraitLayerOrder.push(actorId);
@@ -1040,18 +1130,37 @@ const FRAME = {
   function applyPortraitManualTransform(actorId, transform, {
     root = getDomHud(),
     scheduleNames = true,
-    animate = false
+    animate = false,
+    pose = null
   } = {}) {
     const id = String(actorId || "").trim();
     if (!id) return;
 
-    const normalized = normalizePortraitManualTransform(transform);
+    const viewport = localViewport();
+    const normalized = normalizePortraitManualTransform(pose ? decodePortraitPose(pose, viewport) : transform);
     if (isZeroPortraitManualTransform(normalized)) portraitManualTransforms.delete(id);
-    else portraitManualTransforms.set(id, normalized);
+    else portraitManualTransforms.set(id, pose ?? encodePortraitPose(normalized, viewport));
 
     const wrapper = getWrapperByActorId(id, root);
     if (!wrapper) return;
 
+    writePortraitManualTransform(wrapper, normalized, animate);
+    if (scheduleNames) {
+      if (animate) {
+        const delay = Math.max(0, Number(_ANIM.moveMs) || 0) + 80;
+        followNamePositionsFor(delay);
+        setTimeout(() => scheduleNamePositionsUpdate(), delay);
+      } else {
+        scheduleNamePositionsUpdate();
+      }
+    }
+  }
+
+  function writePortraitManualTransform(wrapper, normalized, animate = false) {
+    if (Number(wrapper.dataset.manualTransformX) === normalized.x
+        && Number(wrapper.dataset.manualTransformY) === normalized.y
+        && Number(wrapper.dataset.manualTransformTilt) === normalized.tilt
+        && Number(wrapper.dataset.manualTransformScale) === normalized.scale) return;
     wrapper.dataset.manualTransformX = String(normalized.x);
     wrapper.dataset.manualTransformY = String(normalized.y);
     wrapper.dataset.manualTransformTilt = String(normalized.tilt);
@@ -1072,16 +1181,6 @@ const FRAME = {
       wrapper.style.setProperty("--ginzzzu-manual-y", `${normalized.y}px`);
       wrapper.style.setProperty("--ginzzzu-manual-tilt", `${normalized.tilt}deg`);
       wrapper.style.setProperty("--ginzzzu-manual-scale", String(normalized.scale));
-    }
-
-    if (scheduleNames) {
-      if (animate) {
-        const delay = Math.max(0, Number(_ANIM.moveMs) || 0) + 80;
-        followNamePositionsFor(delay);
-        setTimeout(() => scheduleNamePositionsUpdate(), delay);
-      } else {
-        scheduleNamePositionsUpdate();
-      }
     }
   }
 
@@ -1110,21 +1209,6 @@ const FRAME = {
     const base = normalizePortraitManualTransform(state.manualTransform);
     const nextFinalScale = clampPortraitScale(Number(finalScale));
     state.dragScale = nextFinalScale / Math.max(0.001, base.scale);
-  }
-
-  function setPortraitDragScaleMultiplier(state, dragScale) {
-    if (!state) return;
-    const base = normalizePortraitManualTransform(state.manualTransform);
-    const multiplier = Number(dragScale);
-    state.dragScale = Number.isFinite(multiplier) ? multiplier : 1;
-
-    if (state.dragScale === 1) return;
-
-    const finalScale = base.scale * state.dragScale;
-    const { min, max } = getPortraitDragScaleRange();
-    if (finalScale < min || finalScale > max) {
-      setPortraitDragFinalScale(state, finalScale);
-    }
   }
 
   function getPortraitAutoTiltForX(x, width) {
@@ -1265,58 +1349,63 @@ const FRAME = {
     state.lastTilt = tilt;
     state.detached = !!detached;
     state.dragScale = Number.isFinite(Number(state.dragScale)) ? Number(state.dragScale) : 1;
-    const pivotOffset = state.remote
-      ? (state.pivotOffset || { x: 0, y: 0 })
-      : getPortraitTransformPivotOffset(state.transformAnchor, state.dragScale, tilt);
+    const pivotOffset = getPortraitTransformPivotOffset(state.transformAnchor, state.dragScale, tilt);
     state.lastPivotX = pivotOffset.x;
     state.lastPivotY = pivotOffset.y;
 
+    writePortraitDragVisual(state, dx + pivotOffset.x, dy + pivotOffset.y, lift, tilt, state.dragScale, detached, targetWrapper);
+  }
+
+  function writePortraitDragVisual(state, dx, dy, lift, tilt, scale, detached, targetWrapper) {
     state.wrapper.classList.toggle("ginzzzu-portrait-detached", !!detached);
     setPortraitDragTarget(state, targetWrapper);
-
-    state.wrapper.style.setProperty("--ginzzzu-drag-x", `${(dx + pivotOffset.x).toFixed(2)}px`);
-    state.wrapper.style.setProperty("--ginzzzu-drag-y", `${(dy + pivotOffset.y).toFixed(2)}px`);
-    state.wrapper.style.setProperty("--ginzzzu-drag-lift", `${lift.toFixed(2)}px`);
-    state.wrapper.style.setProperty("--ginzzzu-drag-tilt", `${tilt.toFixed(2)}deg`);
-    state.wrapper.style.setProperty("--ginzzzu-drag-scale", String(state.dragScale));
-
+    const style = state.wrapper.style;
+    style.setProperty("--ginzzzu-drag-x", dx.toFixed(2) + "px");
+    style.setProperty("--ginzzzu-drag-y", dy.toFixed(2) + "px");
+    style.setProperty("--ginzzzu-drag-lift", lift.toFixed(2) + "px");
+    style.setProperty("--ginzzzu-drag-tilt", tilt.toFixed(2) + "deg");
+    style.setProperty("--ginzzzu-drag-scale", String(scale));
     setPortraitNameDragVisual(state, dx, dy, lift);
   }
 
   function getPortraitDragPayload(state, phase, extra = {}) {
-    const width = Math.max(1, state?.startRect?.width || 1);
-    const height = Math.max(1, state?.startRect?.height || 1);
-
+    const { manualTransform, ...flags } = extra;
+    // Bake the grab pivot, lift and tilt into the pose once on the sender.
+    const transform = manualTransform ?? getPortraitDragFinalManualTransform(state);
     return {
-      type: "portraitDragPreview",
-      phase,
-      actorId: state.actorId,
-      userId: game.user?.id,
-      sceneId: canvas?.scene?.id,
-      dxRatio: (state.lastDx || 0) / width,
-      dyRatio: (state.lastDy || 0) / height,
-      pivotDxRatio: (state.lastPivotX || 0) / width,
-      pivotDyRatio: (state.lastPivotY || 0) / height,
-      dragScale: Number(state.dragScale) || 1,
-      dragTiltOffset: getPortraitDragTiltOffset(state),
-      detached: !!state.detached,
-      targetActorId: state.targetWrapper?.dataset?.actorId || null,
-      ...extra
+      type: "portraitDragPreview", phase, actorId: state.actorId,
+      userId: game.user?.id, sceneId: state.sceneId,
+      pose: encodePortraitPose(transform, state.viewport),
+      detached: !!state.detached, ...flags
     };
   }
 
   function emitPortraitDragPreview(state, phase, { force = false, ...extra } = {}) {
-    if (!state || !game.socket) return;
-    if (!isPortraitDragSyncEnabled()) return;
-
-    const now = performance?.now?.() ?? Date.now();
-    if (!force && phase === "move" && now - lastPortraitDragSocketAt < 33) return;
-
-    lastPortraitDragSocketAt = now;
+    if (!state || !game.socket) return false;
+    if (force) {
+      clearTimeout(state.previewTimer);
+      state.previewTimer = null;
+    }
+    if (!isPortraitDragSyncEnabled() && !(force && state.lastSentAt != null)) return false;
+    const now = performance.now();
+    const remaining = 1000 / 30 - (now - (state.lastSentAt ?? -Infinity));
+    if (!force && phase === "move" && remaining > 0) {
+      // Keep the last wheel/pointer change when input stops between packets.
+      state.previewTimer ??= setTimeout(() => {
+        state.previewTimer = null;
+        if (state === activePortraitDrag) emitPortraitDragPreview(state, "move");
+      }, Math.ceil(remaining));
+      return false;
+    }
+    clearTimeout(state.previewTimer);
+    state.previewTimer = null;
+    state.lastSentAt = now;
     try {
       game.socket.emit(`module.${MODULE_ID}`, getPortraitDragPayload(state, phase, extra));
+      return true;
     } catch (e) {
-      console.error("[threeO-portraits] portrait drag preview emit failed:", e);
+      console.error("[ginzzzu-portraits] portrait drag preview emit failed:", e);
+      return false;
     }
   }
 
@@ -1346,43 +1435,14 @@ const FRAME = {
     const existing = remotePortraitDrags.get(key);
     if (existing) clearPortraitDragVisual(existing, { animateBack: false });
 
-    const startRect = wrapper.getBoundingClientRect();
     const state = {
-      actorId: data.actorId,
-      userId: data.userId,
-      root,
-      rail,
-      wrapper,
-      pointerId: null,
-      startX: 0,
-      startY: 0,
-      lastDx: 0,
-      lastDy: 0,
-      dragScale: 1,
-      startRect,
-      startCenterX: startRect.left + (startRect.width / 2),
-      detachThreshold: Math.max(
-        PORTRAIT_DRAG.minDetachPx,
-        startRect.width * PORTRAIT_DRAG.detachRatio
-      ),
-      slots: collectPortraitDragSlots(rail, wrapper),
+      key, actorId: data.actorId, userId: data.userId, root, rail, wrapper,
       originalTransition: wrapper.style.transition,
       manualTransform: getAppliedPortraitManualTransform(wrapper, data.actorId),
-      dragging: true,
-      detached: false,
-      targetWrapper: null,
-      remote: true
+      dragging: true, remote: true
     };
 
     wrapper.classList.add("ginzzzu-portrait-dragging", "ginzzzu-portrait-remote-dragging");
-    wrapper.style.setProperty("--ginzzzu-remote-drag-duration", "90ms");
-    wrapper.style.transition = [
-      "--ginzzzu-drag-x 90ms linear",
-      "--ginzzzu-drag-y 90ms linear",
-      "--ginzzzu-drag-lift 90ms linear",
-      "--ginzzzu-drag-tilt 90ms linear",
-      "--ginzzzu-drag-scale 90ms linear"
-    ].join(", ");
     setPortraitNameDragVisual(state, 0, 0, 0);
     remotePortraitDrags.set(key, state);
     return state;
@@ -1396,7 +1456,11 @@ const FRAME = {
 
     const key = getRemotePortraitDragKey(data);
     let state = remotePortraitDrags.get(key);
-    if (!isPortraitDragSyncEnabled()) {
+    if (state?.wrapper.isConnected === false) {
+      remotePortraitDrags.delete(key);
+      state = null;
+    }
+    if (!isPortraitDragSyncEnabled() && data.phase !== "end") {
       if (state) {
         remotePortraitDrags.delete(key);
         clearPortraitDragVisual(state, { animateBack: false });
@@ -1409,63 +1473,77 @@ const FRAME = {
       return;
     }
 
-    if (!state) state = beginRemotePortraitDrag(data);
-    if (!state) return;
-
-    if (data.phase === "end" || data.phase === "cancel") {
-      remotePortraitDrags.delete(key);
-      const keptPosition = data.phase === "end" && !!data.kept && data.manualTransform;
-      const resetPosition = data.phase === "end" && !!data.reset && data.manualTransform;
-      if (keptPosition || resetPosition) {
-        if (Number.isFinite(Number(data.zIndex))) {
-          setPortraitManualZIndex(data.actorId, Number(data.zIndex), { root: state.root });
-        }
-        commitRemotePortraitDragManualTransform(state, data.manualTransform);
-        return;
-      }
-
-      if (data.phase === "end") {
-        const dx = Number(data.dxRatio || 0) * Math.max(1, state.startRect.width);
-        const dy = Number(data.dyRatio || 0) * Math.max(1, state.startRect.height);
-        setPortraitDragScaleMultiplier(state, data.dragScale);
-        state.pivotOffset = {
-          x: Number(data.pivotDxRatio || 0) * Math.max(1, state.startRect.width),
-          y: Number(data.pivotDyRatio || 0) * Math.max(1, state.startRect.height)
-        };
-        if (Number.isFinite(Number(data.dragTiltOffset))) {
-          state.dragTiltOffset = Number(data.dragTiltOffset);
-        }
-        applyPortraitDragVisual(state, dx, dy, {
-          targetWrapper: null,
-          detached: !!data.detached,
-          detachThreshold: state.detachThreshold
-        });
-      }
-      if (data.swapped) {
-        holdRemotePortraitSwapDrag(state);
-        return;
-      }
-      clearPortraitDragVisual(state, {
-        animateBack: data.phase === "cancel"
-      });
+    const ending = data.phase === "end" || data.phase === "cancel";
+    const commit = data.phase === "end" && (data.kept || data.reset);
+    const transform = decodePortraitPose(data.pose, localViewport());
+    if (!transform && !ending) return;
+    if (!state && !ending) state = beginRemotePortraitDrag(data);
+    if (!state) {
+      // The image may still be decoding or the player's HUD may be hidden.
+      if (commit && transform) applyPortraitManualTransform(data.actorId, transform, { pose: data.pose });
       return;
     }
 
-    const dx = Number(data.dxRatio || 0) * Math.max(1, state.startRect.width);
-    const dy = Number(data.dyRatio || 0) * Math.max(1, state.startRect.height);
-    setPortraitDragScaleMultiplier(state, data.dragScale);
-    state.pivotOffset = {
-      x: Number(data.pivotDxRatio || 0) * Math.max(1, state.startRect.width),
-      y: Number(data.pivotDyRatio || 0) * Math.max(1, state.startRect.height)
-    };
-    if (Number.isFinite(Number(data.dragTiltOffset))) {
-      state.dragTiltOffset = Number(data.dragTiltOffset);
+    if (ending) {
+      remotePortraitDrags.delete(key);
+      if (commit && transform) {
+        setPortraitManualZIndex(data.actorId, data.zIndex, { root: state.root });
+        commitRemotePortraitDragManualTransform(state, transform, data.pose, data.reset);
+        return;
+      }
+      if (!data.swapped || !transform) {
+        clearPortraitDragVisual(state, { animateBack: true });
+        return;
+      }
     }
-    applyPortraitDragVisual(state, dx, dy, {
-      targetWrapper: null,
-      detached: !!data.detached,
-      detachThreshold: state.detachThreshold
-    });
+
+    state.previewPose = data.pose;
+    state.detached = data.detached;
+    renderRemotePortraitPose(state, transform, !ending);
+    if (ending) holdRemotePortraitSwapDrag(state);
+  }
+
+  function renderRemotePortraitPose(state, transform, smooth = false) {
+    const base = state.manualTransform;
+    const from = state.displayPose;
+    const now = performance.now();
+    const gap = now - state.lastPreviewAt;
+    state.lastPreviewAt = now;
+    const behind = state.motionFrame != null && !state.motionStarted;
+    if (state.motionFrame != null) {
+      cancelAnimationFrame(state.motionFrame);
+      state.motionFrame = null;
+    }
+
+    function draw(pose) {
+      state.displayPose = pose;
+      writePortraitDragVisual(state, pose.x - base.x, pose.y - base.y, 0,
+        pose.tilt - base.tilt, pose.scale / base.scale, state.detached, null);
+    }
+
+    // A CSS transition may start several frames late on a busy client. Use
+    // elapsed time since receipt, skipping stale frames instead of queuing them.
+    if (!smooth || !from || gap > 80 || behind) {
+      draw(transform);
+      return;
+    }
+    const duration = Math.max(16, Math.min(40, gap));
+    state.motionStarted = false;
+    function frame() {
+      state.motionFrame = null;
+      if (remotePortraitDrags.get(state.key) !== state || !state.wrapper.isConnected) return;
+      state.motionStarted = true;
+      const t = Math.min(1, (performance.now() - now) / duration);
+      if (t >= 1) return draw(transform);
+      draw({
+        x: from.x + (transform.x - from.x) * t,
+        y: from.y + (transform.y - from.y) * t,
+        tilt: from.tilt + (transform.tilt - from.tilt) * t,
+        scale: from.scale + (transform.scale - from.scale) * t
+      });
+      state.motionFrame = requestAnimationFrame(frame);
+    }
+    state.motionFrame = requestAnimationFrame(frame);
   }
 
   function findPortraitDragTarget(state) {
@@ -1530,7 +1608,6 @@ const FRAME = {
     if (!wrapper) return;
 
     if (position) {
-      wrapper.style.removeProperty("--ginzzzu-remote-drag-duration");
       wrapper.style.removeProperty("--ginzzzu-drag-x");
       wrapper.style.removeProperty("--ginzzzu-drag-y");
       wrapper.style.removeProperty("--ginzzzu-drag-lift");
@@ -1643,37 +1720,23 @@ const FRAME = {
     }, delay);
   }
 
-  function commitRemotePortraitDragManualTransform(state, transform) {
+  function commitRemotePortraitDragManualTransform(state, transform, pose, reset) {
     if (!state?.wrapper) return;
 
     const wrapper = state.wrapper;
-    const duration = Math.max(0, Number(_ANIM.moveMs) || 0);
-    const delay = duration + 80;
-
+    const duration = reset ? Math.max(0, Number(_ANIM.moveMs) || 0) : 40;
     setPortraitDragTarget(state, null);
-    wrapper.classList.remove(
-      "ginzzzu-portrait-drag-pending",
-      "ginzzzu-portrait-dragging",
-      "ginzzzu-portrait-remote-dragging",
-      "ginzzzu-portrait-detached"
-    );
-    wrapper.style.transition = `transform ${duration}ms ${_ANIM.easing}`;
-    void wrapper.offsetWidth;
-
-    applyPortraitManualTransform(state.actorId, transform, {
-      root: state.root,
-      scheduleNames: false
-    });
+    wrapper.classList.remove("ginzzzu-portrait-dragging", "ginzzzu-portrait-remote-dragging", "ginzzzu-portrait-detached");
+    wrapper.style.transition = reset ? `transform ${duration}ms ${_ANIM.easing}` : "none";
+    applyPortraitManualTransform(state.actorId, transform, { root: state.root, scheduleNames: false, pose });
     clearPortraitDragProperties(wrapper);
     clearPortraitNameDragVisual(state, { animateBack: false });
-    followNamePositionsFor(delay);
-
+    followNamePositionsFor(duration + 40);
     setTimeout(() => {
-      if (wrapper.isConnected) {
-        wrapper.style.transition = state.originalTransition || `transform ${_ANIM.moveMs}ms ${_ANIM.easing}`;
+      if (wrapper.isConnected && !wrapper.classList.contains("ginzzzu-portrait-dragging")) {
+        wrapper.style.transition = state.originalTransition;
       }
-      scheduleNamePositionsUpdate();
-    }, delay);
+    }, duration + 40);
   }
 
   function clearPortraitDragVisual(state, { animateBack = false } = {}) {
@@ -1744,6 +1807,10 @@ const FRAME = {
     if (!state) return;
     if (ev && ev.pointerId != null && ev.pointerId !== state.pointerId) return;
 
+    if (state.inputFrame != null) {
+      cancelAnimationFrame(state.inputFrame);
+      if (!cancelled) flushPortraitInput(state);
+    }
     activePortraitDrag = null;
 
     window.removeEventListener("pointermove", _onPortraitPointerMove);
@@ -1775,8 +1842,9 @@ const FRAME = {
       ev.stopPropagation?.();
     }
 
+    let sentEnd = false;
     if (state.dragging) {
-      emitPortraitDragPreview(state, cancelled ? "cancel" : "end", {
+      sentEnd = emitPortraitDragPreview(state, cancelled ? "cancel" : "end", {
         force: true,
         swapped: shouldSwap,
         kept: shouldKeepPosition,
@@ -1792,7 +1860,7 @@ const FRAME = {
         scheduleNames: false
       });
       clearPortraitDragVisual(state, { animateBack: false });
-      setSyncedPortraitManualTransform(state.actorId, finalManualTransform, {
+      if (!sentEnd) setSyncedPortraitManualTransform(state.actorId, finalManualTransform, {
         applyLocal: false,
         zIndex: manualZIndex
       });
@@ -1803,6 +1871,10 @@ const FRAME = {
       });
       clearPortraitDragVisual(state, { animateBack: false });
       requestAnimationFrame(() => {
+        if (sentEnd) {
+          applyPortraitManualTransform(state.actorId, finalManualTransform, { animate: true });
+          return;
+        }
         setSyncedPortraitManualTransform(state.actorId, finalManualTransform, {
           applyLocal: true,
           animate: true,
@@ -1834,7 +1906,7 @@ const FRAME = {
     emitPortraitDragPreview(state, "start", { force: true });
   }
 
-  function updatePortraitDrag(ev) {
+  function updatePortraitDrag(ev, sendPreview = true) {
     const state = activePortraitDrag;
     if (!state || ev.pointerId !== state.pointerId) return;
 
@@ -1852,9 +1924,6 @@ const FRAME = {
 
     if (!state.dragging && distance < PORTRAIT_DRAG.startThresholdPx) return;
     beginPortraitDrag(state);
-
-    ev.preventDefault();
-    ev.stopPropagation();
 
     const detachThreshold = Math.max(
       PORTRAIT_DRAG.minDetachPx,
@@ -1898,11 +1967,40 @@ const FRAME = {
     const detached = !transformKeyActive && (Math.abs(dx) >= detachThreshold || !!targetWrapper);
 
     applyPortraitDragVisual(state, dx, dy, { targetWrapper, detached, detachThreshold });
-    emitPortraitDragPreview(state, "move");
+    if (sendPreview) emitPortraitDragPreview(state, "move");
+  }
+
+  function flushPortraitInput(state) {
+    if (state !== activePortraitDrag) return;
+    state.inputFrame = null;
+    if (state.pendingPointer) {
+      updatePortraitDrag(state.pendingPointer, !state.wheelDelta);
+      state.pendingPointer = null;
+    }
+    if (state.wheelDelta) {
+      updatePortraitDragScale({ deltaY: state.wheelDelta });
+      state.wheelDelta = 0;
+    }
+  }
+
+  function queuePortraitInput(state) {
+    state.inputFrame ??= requestAnimationFrame(() => flushPortraitInput(state));
   }
 
   function _onPortraitPointerMove(ev) {
-    updatePortraitDrag(ev);
+    const state = activePortraitDrag;
+    if (!state || ev.pointerId !== state.pointerId) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    // Capture the first modifier event as the Alt scaling/rotation anchor.
+    if (isPortraitControlKeyActive(PORTRAIT_KEYBINDINGS.TRANSFORM_DRAG, ev) !== !!state.altTransformDragActive) {
+      if (state.pendingPointer) updatePortraitDrag(state.pendingPointer);
+      state.pendingPointer = null;
+      updatePortraitDrag(ev);
+      return;
+    }
+    state.pendingPointer = ev;
+    queuePortraitInput(state);
   }
 
   function _onPortraitPointerUp(ev) {
@@ -1930,11 +2028,16 @@ const FRAME = {
       detached: !!state.detached,
       detachThreshold: state.detachThreshold
     });
-    emitPortraitDragPreview(state, "move", { force: true });
+    emitPortraitDragPreview(state, "move");
   }
 
   function _onPortraitWheel(ev) {
-    updatePortraitDragScale(ev);
+    const state = activePortraitDrag;
+    if (!state) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    state.wheelDelta = (state.wheelDelta || 0) + ev.deltaY;
+    queuePortraitInput(state);
   }
 
   function getPortraitDragTransformAnchor(wrapper, ev, rect) {
@@ -1974,7 +2077,7 @@ const FRAME = {
     const startRect = wrapper.getBoundingClientRect();
 
     activePortraitDrag = {
-      actorId,
+      actorId, viewport: localViewport(), sceneId: canvas?.scene?.id,
       root,
       rail,
       wrapper,
@@ -2518,11 +2621,15 @@ function _onPortraitClick(ev) {
   }
 
   // Применить «жёсткую» геометрию рамки и общий зазор
-  function applyGeometry(imgs, vw) {
+  function applyGeometry(imgs) {
+    const local = localViewport();
+    const reference = gmPortraitViewport ?? layoutViewport();
+    const { width: vw, height: vh, sidebarWidth, dpr, portraitHeight } = reference;
+    const sx = local.width / vw, sy = local.height / vh;
     // вычисляем базовую ширину рамки из процента и ограничений
     const wantWpx = Math.min(FRAME.maxWidthPx, Math.max(FRAME.minWidthPx, Math.floor((FRAME.widthVw / 100) * vw)));
     // учёт левого и правого паддинга (правый включает текущую ширину #sidebar)
-    const offsets = getPortraitOffsets(vw);
+    const offsets = getPortraitOffsets(vw, vh, sidebarWidth);
     const bandW = offsets.bandWidth;
 
     const n = imgs.length || 0;
@@ -2560,7 +2667,7 @@ function _onPortraitClick(ev) {
     const root = getDomHud();
     const rail = root.querySelector("#ginzzzu-portrait-rail") || root;
     // Обновим padding с учётом возможной динамической ширины sidebar (на случай изменения)
-    syncSidePadding(root, rail, offsets);
+    syncSidePadding(root, rail, projectPortraitOffsets(offsets, sx, sy));
     const visualNovelMode = !!game.settings.get(MODULE_ID, "visualNovelMode");
     root.classList.toggle("ginzzzu-portrait-novel-mode", visualNovelMode);
     rail.style.alignItems = visualNovelMode ? "flex-end" : "center";
@@ -2568,34 +2675,17 @@ function _onPortraitClick(ev) {
     const rawCenterY = Number(game.settings.get(MODULE_ID, "portraitStartCenterY"));
     const centerX = Math.max(0, Math.min(100, Number.isFinite(rawCenterX) ? rawCenterX : 50));
     const centerY = Math.max(0, Math.min(100, Number.isFinite(rawCenterY) ? rawCenterY : 50));
-    const viewportHeight = Math.max(document.documentElement.clientHeight || 0, window.innerHeight || 0);
-    const centerOffsetX = ((centerX - 50) * vw) / 100;
-    const centerOffsetY = ((centerY - 50) * viewportHeight) / 100;
+    const centerOffsetX = ((centerX - 50) * local.width) / 100;
+    const centerOffsetY = ((centerY - 50) * local.height) / 100;
     rail.style.transform = centerOffsetX || centerOffsetY
       ? `translate(${centerOffsetX}px, ${centerOffsetY}px)`
       : "";
 
-    let porHeight = game.settings.get(MODULE_ID, "portraitHeight");
-
-    if (game.settings.get(MODULE_ID, "gmForcePortraitHeight")) {
-      porHeight = game.settings.get(MODULE_ID, "gmPortraitHeight");
-    }
-
-    // актуализируем нижний паддинг по настройке
-    const bottomOffsetPx = offsets.bottom;
-    rail.style.bottom = `${bottomOffsetPx}px`;
-
-    // Коэффициент «доступной высоты» (0..1) относительно всего окна
-    const viewportH = Math.max(
-      document.documentElement.clientHeight || 0,
-      window.innerHeight || 0
-    ) || 1;
-
     const heightLayout = resolvePortraitHeights({
-      viewportHeight: viewportH,
-      portraitHeight: porHeight,
+      viewportHeight: vh,
+      portraitHeight,
       multipliers: imgs.map(image => getPortraitHeightMultiplier(game.actors?.get(image.dataset.actorId))),
-      devicePixelRatio: globalThis.devicePixelRatio
+      devicePixelRatio: dpr
     });
     const aspectRatios = imgs.map(image => image.naturalHeight > 0 ? image.naturalWidth / image.naturalHeight : 1);
     const aspectAware = !!game.settings.get(MODULE_ID, "portraitRespectAspectRatio");
@@ -2607,7 +2697,7 @@ function _onPortraitClick(ev) {
         aspectRatios,
         availableWidth: bandW,
         gap: configuredGap,
-        devicePixelRatio: globalThis.devicePixelRatio,
+        devicePixelRatio: dpr,
         resizeToFit: !!game.settings.get(MODULE_ID, "resizeToFit"),
         allowOverlap
       });
@@ -2620,7 +2710,7 @@ function _onPortraitClick(ev) {
         availableWidth: bandW,
         preferredSlotWidth: wantWpx,
         gap: configuredGap,
-        devicePixelRatio: globalThis.devicePixelRatio
+        devicePixelRatio: dpr
       });
       if (fitted) {
         widthPx = fitted.slotWidthPx;
@@ -2629,7 +2719,9 @@ function _onPortraitClick(ev) {
         gapPx = Math.max(0, gapPx);
       }
     }
-    const baseHeightPx = heightLayout.baseHeightPx * (fitted?.scale ?? 1);
+    // Fit once in the GM's coordinate system, then project the result.
+    gapPx *= sx;
+    const baseHeightPx = heightLayout.baseHeightPx * (fitted?.scale ?? 1) * sy;
     root.style.gap = `${Math.max(0, gapPx)}px`;
     rail.style.gap = `${Math.max(0, gapPx)}px`;
 
@@ -2655,18 +2747,22 @@ function _onPortraitClick(ev) {
     imgs.forEach((el, i) => {
       const wrapper = el.parentElement;
       if (!wrapper) return;
-      applyPortraitVerticalOffset(wrapper, game.actors?.get(el.dataset.actorId), viewportH);
+      const actorId = el.dataset.actorId;
+      applyPortraitVerticalOffset(wrapper, game.actors?.get(actorId), local.height);
+      const pose = portraitManualTransforms.get(actorId);
+      if (pose || wrapper.dataset.manualTransformX !== undefined) {
+        const transform = normalizePortraitManualTransform(decodePortraitPose(pose, local));
+        writePortraitManualTransform(wrapper, transform);
+      }
       
-      const finalHeightPx = (fitted ?? heightLayout).heightsPx[i];
+      const finalHeightPx = (fitted ?? heightLayout).heightsPx[i] * sy;
       
       // Вычисляем offset для компенсации изменения высоты портрета
       // Базовая и актуальная высоты выровнены по физическим пикселям экрана.
       // Компенсирующий offset: только положительный (если портрет больше — панель сдвигается вниз)
       const heightOffsetPx = snapToDevicePixel(Math.max(0, (finalHeightPx - baseHeightPx) / 2));
-      const snappedWidthPx = aspectAware
-        ? fitted.widthsPx[i]
-        : fitted ? widthPx : snapToDevicePixel(widthPx);
-      
+      const snappedWidthPx = (aspectAware ? fitted.widthsPx[i] : widthPx) * sx;
+
       wrapper.style.height    = `${finalHeightPx}px`;
       wrapper.style.maxHeight = `${finalHeightPx}px`;
       wrapper.style.width     = `${snappedWidthPx}px`;
@@ -2696,6 +2792,12 @@ function _onPortraitClick(ev) {
       }
     });
 
+    // A resize can happen while the sender holds the pointer still.
+    for (const state of remotePortraitDrags.values()) {
+      if (!state.wrapper.isConnected || !state.previewPose) continue;
+      state.manualTransform = getAppliedPortraitManualTransform(state.wrapper, state.actorId);
+      renderRemotePortraitPose(state, decodePortraitPose(state.previewPose, local));
+    }
     applyPortraitLayerOrder({ root });
 
     // после перераскладки обновим "тени"/подсветку (на случай изменения порядка)
@@ -2798,10 +2900,7 @@ function _onPortraitClick(ev) {
 
     if (!firstRects) firstRects = collectFirstRects();
 
-    const vw = Math.max(document.documentElement.clientWidth || 0, window.innerWidth || 0);
-
-    // 1) применяем геометрию (это изменит layout)
-    applyGeometry(imgs, vw);
+    applyGeometry(imgs);
 
     // 2) снимаем LAST
     const lastRects = new Map();
@@ -3038,8 +3137,10 @@ function _onPortraitClick(ev) {
     if (appendAsNewest) appendPortraitWrapperAsNewest(rail, wrapper);
     else insertPortraitWrapperBySharedOrder(rail, wrapper);
     map.set(actorId, el);
-    setPortraitManualZIndex(actorId, null, { root });
-    applyPortraitManualTransform(actorId, getPortraitManualTransform(actorId), { root, scheduleNames: false });
+    if (appendAsNewest || !portraitLayerOrder.includes(actorId)) {
+      setPortraitManualZIndex(actorId, null, { root });
+    }
+    // applyGeometry restores any pose received while the image was loading.
 
     // === Подключение панели эмоций к HUD-портрету ===
     if (globalThis.GinzzzuPortraitEmotions?.attachToolbarToHudWrapper) {
@@ -3379,7 +3480,7 @@ function _onPortraitClick(ev) {
   Hooks.on("deleteActor", actor => {
     if (!actor?.id || actor.isToken) return;
     if (activePortraitDrag?.actorId === actor.id) finishPortraitDrag(null, { cancelled: true });
-    portraitManualTransforms.delete(actor.id);
+    for (const poses of scenePoses.values()) poses.delete(actor.id);
     closeLocalPortrait(actor.id);
   });
 
@@ -3449,6 +3550,10 @@ function registerPortraitSocketHandlers() {
 
   game.socket.on(`module.${MODULE_ID}`, (data) => {
     if (!data) return;
+    if (data.type === "portraitLayout" || data.type === "requestPortraitLayout") {
+      receivePortraitLayout(data);
+      return;
+    }
 
     if (data.type === "portraitDragPreview") {
       applyRemotePortraitDragPreview(data);
@@ -3462,11 +3567,12 @@ function registerPortraitSocketHandlers() {
       if (data.sceneId && data.sceneId !== canvas?.scene?.id) return;
       if (!actorId || !userId || !canUserReorderPortrait(actorId, userId)) return;
 
+      if (!decodePortraitPose(data.pose, localViewport())) return;
       if (Number.isFinite(Number(data.zIndex))) {
         setPortraitManualZIndex(actorId, Number(data.zIndex));
       }
-      applyPortraitManualTransform(actorId, data.transform, {
-        animate: !!data.animate
+      applyPortraitManualTransform(actorId, null, {
+        pose: data.pose, animate: !!data.animate
       });
       return;
     }
@@ -3542,6 +3648,20 @@ function syncPortraitVisibility() {
 
 Hooks.once("ready", () => {
   registerPortraitSocketHandlers();
+  syncPortraitScene();
+  Hooks.on("userConnected", (user, connected) => {
+    if (!connected) {
+      for (const [key, state] of remotePortraitDrags) {
+        if (state.userId !== user.id) continue;
+        remotePortraitDrags.delete(key);
+        clearPortraitDragVisual(state, { animateBack: true });
+      }
+    }
+    if (user.isGM) {
+      syncPortraitScene();
+      relayoutDomHud();
+    }
+  });
   Hooks.on("ginzzzuPortraitVisibilityChanged", syncPortraitVisibility);
   syncPortraitVisibility();
 
@@ -3626,6 +3746,7 @@ Hooks.once("ready", () => {
 
   // Регистрация хукoв и слушателей, которые используют внутренние функции — внутри IIFE
   Hooks.on("canvasReady", () => {
+    if (portraitSocketHandlersRegistered && portraitSceneId !== canvas?.scene?.id) syncPortraitScene();
     restoreScenePortraitFocus();
     _toneApplyToRootVars();
 
@@ -3689,18 +3810,21 @@ Hooks.once("ready", () => {
   // Use a debounced handler so rapid resizes trigger a single relayout.
   let __threeo_portraits_resizeTimer = null;
   function _onWindowResizeDebounced() {
+    if (activePortraitDrag) activePortraitDrag.viewport = localViewport();
     if (__threeo_portraits_resizeTimer) clearTimeout(__threeo_portraits_resizeTimer);
     __threeo_portraits_resizeTimer = setTimeout(() => {
       try {
-        const root = getDomHud();
-        if (root) {
-          const rail = root.querySelector("#ginzzzu-portrait-rail") || root;
-          // Ensure padding accounts for current sidebar width before relayout
-          syncSidePadding(root, rail);
-        }
+        sendPortraitLayout();
         // Re-apply adaptive tone vars (in case viewport change affects lighting perception)
         _toneApplyToRootVars();
         relayoutDomHud();
+        // The pointer can stay still while a resize changes the stored base
+        // offset and the viewport fraction represented by the drag delta.
+        if (activePortraitDrag) {
+          const state = activePortraitDrag;
+          state.manualTransform = getAppliedPortraitManualTransform(state.wrapper, state.actorId);
+          if (state.dragging) emitPortraitDragPreview(state, "move");
+        }
       } catch (e) {
         console.error("[threeO-portraits] resize handler error:", e);
       }
@@ -3722,7 +3846,10 @@ Hooks.once("ready", () => {
   });
   Hooks.on("canvasReady", () => relayoutDomHud());
   Hooks.on("collapseSidebar", function(a, collapsed) {
-    setTimeout(() => relayoutDomHud(), 500);
+    setTimeout(() => {
+      sendPortraitLayout();
+      relayoutDomHud();
+    }, 500);
   });
 
   // ---- Тоггл из чарника ----
@@ -4271,7 +4398,7 @@ function setSyncedPortraitManualTransform(actorId, transform, {
       actorId: id,
       userId: game.user?.id,
       sceneId: canvas?.scene?.id,
-      transform: normalized,
+      pose: encodePortraitPose(normalized, localViewport()),
       animate: !!animate,
       zIndex: Number.isFinite(Number(zIndex)) ? Number(zIndex) : null
     });

@@ -332,10 +332,12 @@ body.ginzzzu-sidebar-expanded:not(.ginzzzu-sidebar-content-active).ginzzzu-quick
   border-radius: 10px; overflow: hidden; position: relative; cursor: pointer;
   border: 2px solid var(--folder-color, rgba(255,255,255,0.12));
   background: var(--folder-bg, #281d3a);
-  box-shadow: var(--folder-shadow, 0 6px 16px rgba(0,0,0,0.45));
-  transition: transform 120ms ease, box-shadow 120ms ease, border-color 120ms ease;
+  transform: scale(0.94);
+  contain: paint;
+  box-shadow: 0 0 8px rgba(255, 215, 106, 0.2);
 }
-#ginzzzu-npc-dock .item:hover { transform: translateY(-2px); box-shadow: 0 10px 10px rgba(0,0,0,0.55); transform: scale(0.98);}
+
+#ginzzzu-npc-dock img:not([src]) { visibility: hidden; }
 
 #ginzzzu-npc-dock .item img {
     width: 100%;
@@ -399,15 +401,6 @@ body.ginzzzu-sidebar-expanded:not(.ginzzzu-sidebar-content-active).ginzzzu-quick
 }
 
 #ginzzzu-npc-dock .empty { color:#ccc; opacity:.7; font-size:12px; text-align:center; padding:8px 0; }
-
-#ginzzzu-npc-dock .item {
-  transform: scale(0.94);
-  transform-origin: center center;
-  transition: border-color 120ms ease, box-shadow 120ms ease;
-  will-change: auto;
-  backface-visibility: hidden;
-  box-shadow: 0 0 8px rgba(255, 215, 106, 0.2);
-}
 
 #ginzzzu-npc-dock .item .fav-star {
   position: absolute;
@@ -479,13 +472,7 @@ body.ginzzzu-sidebar-expanded:not(.ginzzzu-sidebar-content-active).ginzzzu-quick
   width: 50px;
   height: 50px;
   border-radius: 8px;
-  transition: transform 160ms ease, box-shadow 160ms ease;
 }
-
-/* #ginzzzu-npc-dock .npc-favs .item:hover {
-  transform: translateY(-2px) scale(1.0);
-  box-shadow: 0 6px 12px rgba(255,215,106,0.25);
-} */
 
 /* скрыть подписи/доп. элементы в мини-портретах */
 #ginzzzu-npc-dock .npc-favs .item .nameplate,
@@ -542,7 +529,7 @@ body.ginzzzu-sidebar-expanded:not(.ginzzzu-sidebar-content-active).ginzzzu-quick
   align-items: center;
   justify-content: center;
 
-  transition: transform .12s ease, outline-color .12s ease, box-shadow .12s ease, opacity .12s ease;
+  contain: paint;
 }
 
 #ginzzzu-npc-dock .active-portraits .dock-icon img {
@@ -560,8 +547,9 @@ body.ginzzzu-sidebar-expanded:not(.ginzzzu-sidebar-content-active).ginzzzu-quick
   opacity: .6;
 }
 
+#ginzzzu-npc-dock .item:hover,
 #ginzzzu-npc-dock .active-portraits .dock-icon:hover {
-  transform: translateY(-1px) scale(1.05);
+  border-color: #ffe4a0;
 }
 
 /* Бейдж избранного */

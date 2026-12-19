@@ -1,6 +1,7 @@
 import { MODULE_ID, DOCK_ID, FLAG_PORTRAIT_SHOWN, FLAG_FAVORITE, FLAG_DISPLAY_NAME } from "../core/constants.js";
 import { isActorInIgnoredNPCFolder } from "../settings.js";
 import { createVirtualDockGrid } from "../core/virtualDockGrid.js";
+import { setDockThumbnail } from "../core/dockThumbnails.js";
 import { attachDockWheelScrolling } from "../core/dockWheel.js";
 import {
   PORTRAIT_KEYBINDINGS,
@@ -203,10 +204,6 @@ import {
     return { r: (int>>16)&255, g: (int>>8)&255, b: int&255 };
   }
   function rgbaStr(rgb, a=0.35) { if (!rgb) return ""; return `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${a})`; }
-  function relLuma({r,g,b}) {
-    const c = [r,g,b].map(v => { v/=255; return v<=0.03928 ? v/12.92 : Math.pow((v+0.055)/1.055, 2.4); });
-    return 0.2126*c[0] + 0.7152*c[1] + 0.0722*c[2];
-  }
   function getActorFolderColor(actor) {
     let f = actor?.folder ?? null;
     while (f) { if (f.color) return f.color; f = f.folder ?? null; }
@@ -271,12 +268,22 @@ import {
     return dockPreviewCache.get(actorId);
   }
 
+  function createDockImage(preview) {
+    const img = document.createElement("img");
+    img.loading = "lazy";
+    img.decoding = "async";
+    img.alt = preview.accessibleName || "";
+    img.draggable = false;
+    setDockThumbnail(img, preview.image);
+    return img;
+  }
+
   function applyDockPreviewToElement(element, actor) {
     if (!element || !actor) return;
     const preview = getDockPreview(actor);
     const image = element.querySelector("img");
     if (image) {
-      if (image.getAttribute("src") !== preview.image) image.src = preview.image;
+      setDockThumbnail(image, preview.image);
       if (image.alt !== preview.accessibleName) image.alt = preview.accessibleName;
     }
 
@@ -554,7 +561,7 @@ import {
       ev.dataTransfer.setData("text/plain", JSON.stringify(data));
       ev.dataTransfer.effectAllowed = "copy";
       const img = btn.querySelector("img");
-      if (img) {
+      if (img?.naturalWidth) {
         // Use the portrait as the drag image if available
         try { ev.dataTransfer.setDragImage(img, (img.width||32)/2, (img.height||32)/2); } catch(e) {}
       }
@@ -622,12 +629,7 @@ import {
       // PC favorite flag (middle click)
       const FLAG_FAV_PC = `flags.${MODULE_ID}.pcFavorite`;
 
-      const img = document.createElement("img");
-      img.loading = "lazy";
-      img.decoding = "async";
-      img.src = preview.image;
-      img.alt = preview.accessibleName || "Player";
-      btn.appendChild(img);
+      btn.appendChild(createDockImage(preview));
 
       // Make card draggable to allow dropping an Actor onto the canvas
       btn.draggable = true;
@@ -651,8 +653,6 @@ import {
         const rgb = hexToRgb(folderHex);
         btn.style.setProperty("--folder-bg",     rgbaStr(rgb, 0.35));
         btn.style.setProperty("--folder-color",  rgbaStr(rgb, 0.8));
-        const l = relLuma(rgb);
-        btn.style.setProperty("--folder-shadow", `0 6px 16px rgba(0,0,0,${l>0.6?0.35:0.55})`);
       }
 
       btn.addEventListener("click", onCardClickToggle);
@@ -772,12 +772,7 @@ import {
       btn.dataset.actorId = a.id;
       btn.title = makeTooltip(a, preview.tooltipName);
 
-      const img = document.createElement("img");
-      img.loading = "lazy";
-      img.decoding = "async";
-      img.src = preview.image;
-      img.alt = preview.accessibleName || "NPC";
-      btn.appendChild(img);
+      btn.appendChild(createDockImage(preview));
 
       const label = document.createElement("div");
       label.className = "npc-label";
@@ -792,8 +787,6 @@ import {
         const rgb = hexToRgb(folderHex);
         btn.style.setProperty("--folder-bg",     rgbaStr(rgb, 0.35));
         btn.style.setProperty("--folder-color",  rgbaStr(rgb, 0.8));
-        const l = relLuma(rgb);
-        btn.style.setProperty("--folder-shadow", `0 6px 16px rgba(0,0,0,${l>0.6?0.35:0.55})`);
       }
 
       // draggable
@@ -842,12 +835,7 @@ import {
       btn.dataset.actorId = a.id;
       btn.title = makeTooltip(a, preview.tooltipName);
 
-      const img = document.createElement("img");
-      img.loading = "lazy";
-      img.decoding = "async";
-      img.src = preview.image;
-      img.alt = preview.accessibleName || "NPC";
-      btn.appendChild(img);
+      btn.appendChild(createDockImage(preview));
 
       // включён ли портрет
       if (foundry.utils.getProperty(a, FLAG_PORTRAIT_SHOWN)) {
@@ -865,8 +853,6 @@ import {
         const rgb = hexToRgb(folderHex);
         btn.style.setProperty("--folder-bg",    rgbaStr(rgb, 0.35));
         btn.style.setProperty("--folder-color", rgbaStr(rgb, 0.8));
-        const l = relLuma(rgb);
-        btn.style.setProperty("--folder-shadow", `0 6px 16px rgba(0,0,0,${l>0.6?0.35:0.55})`);
       }
 
       // draggable
@@ -919,13 +905,7 @@ import {
         btn.dataset.actorId = a.id;
         btn.title = makeTooltip(a, preview.tooltipName) || preview.accessibleName;
 
-        const img = document.createElement('img');
-        img.loading = "lazy";
-        img.decoding = "async";
-        img.src = preview.image;
-        img.alt = preview.accessibleName || '';
-        img.draggable = false;
-        btn.appendChild(img);
+        btn.appendChild(createDockImage(preview));
 
         // favorite badge (if set)
         if (foundry.utils.getProperty(a, FLAG_FAVORITE)) {

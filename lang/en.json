@@ -117,7 +117,7 @@
       },
       "gmForcePortraitHeight": {
         "name": "Force one portrait height for all players",
-        "hint": "If enabled, the world height below is used for every client instead of each player's personal portrait height."
+        "hint": "Use the world height below. When disabled, players on the active GM's scene follow the GM's personal height."
       },
       "playerCharactersPanelEnabled": {
         "name": "NPC Dock: show player character panel",
@@ -129,7 +129,7 @@
       },
       "portraitHeight": {
         "name": "Portrait height on this client",
-        "hint": "Personal portrait height for this client. 0 = bottom strip, 1 = full height. Ignored when the GM forces a world height."
+        "hint": "Used when world height is off and you are the active GM or have no GM layout for this scene. 1 = full window height."
       },
       "portraitBottomOffset": {
        "name": "Additional bottom offset (px)",
@@ -238,7 +238,7 @@
       },
       "portraitDragAnimate": {
         "name": "Animate portrait dragging",
-        "hint": "If enabled, other clients see the live drag movement. If disabled, only the final portrait swap is synchronized and animated."
+        "hint": "Show drag movement to other players. When disabled, they still receive the final position, scale, tilt and order."
       },
       "portraitDragResetOnRelease": {
         "name": "Reset position on release",

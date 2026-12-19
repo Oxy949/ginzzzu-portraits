@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import test from "node:test";
 import { getPortraitTransformAnchor, getPortraitTransformPivotOffset } from "../scripts/core/portraitTransformPivot.js";
+import { decodePortraitPose, encodePortraitPose } from "../scripts/core/portraitSync.js";
 
 const source = await readFile(new URL("../scripts/features/portraits.js", import.meta.url), "utf8");
 function section(start, end) {
@@ -46,12 +47,15 @@ test("the grabbed point stays fixed when scaling and rotating centered, bottom-a
 function setup() {
   const properties = new Map();
   const state = { actorId: "actor", pointerId: 1, startX: 400, startY: 300,
+    viewport: { width: 1920, height: 1080 }, sceneId: "scene",
     startRect: { width: 300, height: 600 }, lastDx: 0, lastDy: 0, dragScale: 1,
     transformAnchor: { x: 70, y: -180 },
     manualTransform: { x: 30, y: -20, scale: 1.2, tilt: 10 }, dragging: true,
     wrapper: { classList: { toggle() {} }, style: { setProperty: (key, value) => properties.set(key, value) } } };
   const globals = {
     getPortraitTransformAnchor, getPortraitTransformPivotOffset,
+    encodePortraitPose, decodePortraitPose, localViewport: () => state.viewport,
+    performance,
     activePortraitDrag: state,
     PORTRAIT_DRAG: { startThresholdPx: 6, minDetachPx: 60, detachRatio: 0.3, maxTiltDeg: 10,
       pointerScaleSpeed: 0.004, pointerRotateSpeedDeg: 0.18, wheelScaleSpeed: 0.00075 },
@@ -115,12 +119,12 @@ test("wheel scaling and saved poses include the pivot compensation", () => {
   close(saved.tilt, h.state.manualTransform.tilt + h.state.lastTilt, 0.01);
 });
 
-test("remote previews receive the same pivot compensation without applying it twice", () => {
+test("remote previews match the final pose on different viewport sizes without applying the pivot twice", () => {
   const h = setup();
   h.updatePortraitDrag(pointer(400, 300));
   h.updatePortraitDrag(pointer(500, 200));
   const payload = h.getPortraitDragPayload(h.state, "move");
-  const local = new Map(h.properties);
+  const saved = h.getPortraitDragFinalManualTransform(h.state);
   const remote = { ...h.state, remote: true, transformAnchor: null };
   h.globals.game.user.id = "receiver";
   const key = "drag";
@@ -134,6 +138,17 @@ test("remote previews receive the same pivot compensation without applying it tw
     section("  function applyRemotePortraitDragPreview(", "  function findPortraitDragTarget("),
     "; applyRemotePortraitDragPreview"
   ].join("\n"), h.globals);
-  preview(payload);
-  assert.deepEqual(h.properties, local);
+  for (const viewport of [h.state.viewport, { width: 1024, height: 768 }, { width: 3440, height: 1440 }]) {
+    remote.displayPose = null;
+    h.globals.localViewport = () => viewport;
+    const base = remote.manualTransform = decodePortraitPose(encodePortraitPose(h.state.manualTransform, h.state.viewport), viewport);
+    preview(payload);
+    const read = key => Number.parseFloat(h.properties.get("--ginzzzu-drag-" + key));
+    close((base.x + read("x")) / viewport.width, saved.x / h.state.viewport.width, 0.00001);
+    close((base.y + read("y") + read("lift")) / viewport.height, saved.y / h.state.viewport.height, 0.00001);
+    close(base.scale * read("scale"), saved.scale);
+    close(base.tilt + read("tilt"), saved.tilt);
+  }
+  const end = h.getPortraitDragPayload(h.state, "end", { kept: true, manualTransform: saved });
+  assert.deepEqual(end.pose, payload.pose);
 });
