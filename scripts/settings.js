@@ -81,41 +81,23 @@ export function isActorInIgnoredNPCFolder(actor) {
   return false;
 }
 
-function getIgnoredNPCFoldersConfigData(baseData = {}) {
-  const ignoredFolderIds = getIgnoredNPCFolderIds();
-  const folders = collectActorFoldersForIgnoredNPCSettings()
-    .map(folder => ({
-      ...folder,
-      checked: ignoredFolderIds.has(folder.id)
-    }));
+function createChecklistConfig({ id, i18nKey, getItems, emptyKey, save }) {
+  function getContext(baseData) {
+    return { ...baseData, items: getItems(), descriptionKey: i18nKey + ".description", emptyKey };
+  }
 
-  return {
-    ...baseData,
-    folders,
-    hasFolders: folders.length > 0
-  };
-}
+  function selectedIds(entries) {
+    return entries.filter(([key, value]) => key.startsWith("items.") && value)
+      .map(([key]) => key.slice("items.".length));
+  }
 
-function getSelectedIgnoredNPCFolderIdsFromEntries(entries) {
-  return entries
-    .filter(([key, value]) => key.startsWith("folders.") && !!value)
-    .map(([key]) => key.slice("folders.".length));
-}
-
-async function saveIgnoredNPCFolderIds(folderIds) {
-  await game.settings.set(MODULE_ID, IGNORED_NPC_FOLDER_IDS_SETTING, folderIds);
-  invalidateIgnoredNPCFolderIdsCache();
-  globalThis.GinzzzuNPCDock?.rebuild?.();
-}
-
-const IgnoredNPCFoldersConfig = (() => {
   const ApplicationV2 = foundry.applications?.api?.ApplicationV2;
   const HandlebarsApplicationMixin = foundry.applications?.api?.HandlebarsApplicationMixin;
 
   if (ApplicationV2 && HandlebarsApplicationMixin) {
-    return class IgnoredNPCFoldersConfigV2 extends HandlebarsApplicationMixin(ApplicationV2) {
+    return class ChecklistConfigV2 extends HandlebarsApplicationMixin(ApplicationV2) {
       static DEFAULT_OPTIONS = {
-        id: "ginzzzu-ignored-npc-folders-config",
+        id,
         position: { width: 520 },
         window: {
           resizable: true
@@ -131,13 +113,13 @@ const IgnoredNPCFoldersConfig = (() => {
       constructor(options = {}) {
         super(foundry.utils.mergeObject({
           window: {
-            title: game.i18n.localize("GINZZZUPORTRAITS.Settings.ignoredNpcFolders.title")
+            title: game.i18n.localize(i18nKey + ".title")
           }
         }, options, { inplace: false }));
       }
 
       async _prepareContext(options) {
-        return getIgnoredNPCFoldersConfigData(await super._prepareContext(options));
+        return getContext(await super._prepareContext(options));
       }
 
       async _onRender(context, options) {
@@ -148,31 +130,31 @@ const IgnoredNPCFoldersConfig = (() => {
 
         form.querySelector("[data-action='select-all']")?.addEventListener("click", event => {
           event.preventDefault();
-          form.querySelectorAll("input[type='checkbox'][name^='folders.']")
+          form.querySelectorAll("input[type='checkbox'][name^='items.']")
             .forEach(input => { input.checked = true; });
         });
 
         form.querySelector("[data-action='clear-all']")?.addEventListener("click", event => {
           event.preventDefault();
-          form.querySelectorAll("input[type='checkbox'][name^='folders.']")
+          form.querySelectorAll("input[type='checkbox'][name^='items.']")
             .forEach(input => { input.checked = false; });
         });
 
         form.addEventListener("submit", async event => {
           event.preventDefault();
-          const folderIds = getSelectedIgnoredNPCFolderIdsFromEntries(Array.from(new FormData(form).entries()));
-          await saveIgnoredNPCFolderIds(folderIds);
+          const ids = selectedIds(Array.from(new FormData(form).entries()));
+          await save(ids);
           await this.close();
         });
       }
     };
   }
 
-  return class IgnoredNPCFoldersConfigV1 extends FormApplication {
+  return class ChecklistConfigV1 extends FormApplication {
     static get defaultOptions() {
       return foundry.utils.mergeObject(super.defaultOptions, {
-        id: "ginzzzu-ignored-npc-folders-config",
-        title: game.i18n.localize("GINZZZUPORTRAITS.Settings.ignoredNpcFolders.title"),
+        id,
+        title: game.i18n.localize(i18nKey + ".title"),
         template: `modules/${MODULE_ID}/templates/ignored-npc-folders.hbs`,
         width: 520,
         height: "auto",
@@ -181,7 +163,7 @@ const IgnoredNPCFoldersConfig = (() => {
     }
 
     getData(options = {}) {
-      return getIgnoredNPCFoldersConfigData(super.getData(options));
+      return getContext(super.getData(options));
     }
 
     activateListeners(html) {
@@ -189,30 +171,69 @@ const IgnoredNPCFoldersConfig = (() => {
 
       html.find("[data-action='select-all']").on("click", event => {
         event.preventDefault();
-        html.find("input[type='checkbox'][name^='folders.']").prop("checked", true);
+        html.find("input[type='checkbox'][name^='items.']").prop("checked", true);
       });
 
       html.find("[data-action='clear-all']").on("click", event => {
         event.preventDefault();
-        html.find("input[type='checkbox'][name^='folders.']").prop("checked", false);
+        html.find("input[type='checkbox'][name^='items.']").prop("checked", false);
       });
     }
 
     async _updateObject(event, formData) {
-      const folderEntries = (formData.folders && typeof formData.folders === "object")
-        ? Object.entries(formData.folders).map(([key, value]) => [`folders.${key}`, value])
+      const entries = (formData.items && typeof formData.items === "object")
+        ? Object.entries(formData.items).map(([key, value]) => [`items.${key}`, value])
         : Object.entries(formData);
 
-      await saveIgnoredNPCFolderIds(getSelectedIgnoredNPCFolderIdsFromEntries(folderEntries));
+      await save(selectedIds(entries));
     }
   };
-})();
+}
+
+const IgnoredNPCFoldersConfig = createChecklistConfig({
+  id: "ginzzzu-ignored-npc-folders-config",
+  i18nKey: "GINZZZUPORTRAITS.Settings.ignoredNpcFolders",
+  emptyKey: "GINZZZUPORTRAITS.Settings.ignoredNpcFolders.noFolders",
+  getItems() {
+    const ignored = getIgnoredNPCFolderIds();
+    return collectActorFoldersForIgnoredNPCSettings().map(folder => ({
+      ...folder, checked: ignored.has(folder.id)
+    }));
+  },
+  async save(ids) {
+    await game.settings.set(MODULE_ID, IGNORED_NPC_FOLDER_IDS_SETTING, ids);
+    invalidateIgnoredNPCFolderIdsCache();
+    globalThis.GinzzzuNPCDock?.rebuild?.();
+  }
+});
+
+const HIDDEN_USERS = "hiddenPortraitUserIds";
+const PLAYER_MENU = "GINZZZUPORTRAITS.Settings.hiddenPortraitUsers";
+
+export function portraitsHiddenForCurrentUser() {
+  return game.settings.get(MODULE_ID, "hidePortraits")
+    || (!game.user.isGM && game.settings.get(MODULE_ID, HIDDEN_USERS).includes(game.user.id));
+}
+
+const HiddenPortraitUsersConfig = createChecklistConfig({
+  id: "ginzzzu-hidden-portrait-users",
+  i18nKey: PLAYER_MENU,
+  emptyKey: PLAYER_MENU + ".empty",
+  getItems() {
+    const ids = game.settings.get(MODULE_ID, HIDDEN_USERS);
+    return game.users.filter(user => !user.isGM).map(user => ({
+      id: user.id, label: user.name, checked: ids.includes(user.id)
+    }));
+  },
+  save: ids => game.settings.set(MODULE_ID, HIDDEN_USERS, ids)
+});
 
 const SETTINGS_GROUPS = [
   {
     id: "quick",
     keys: [
-      "hidePortraits"
+      "hidePortraits",
+      "hiddenPortraitUsersMenu"
     ]
   },
   {
@@ -230,9 +251,6 @@ const SETTINGS_GROUPS = [
       "showActivePortraits",
       "npcDockWidth",
       "npcDockRows",
-      "npcDockFolder",
-      "npcDockSearch",
-      "npcDockSort",
       "showGroupActorsInSources",
       "ignoredNpcFoldersMenu"
     ]
@@ -434,6 +452,23 @@ Hooks.once("init", () => {
     type: Boolean,
     default: false,
     requiresReload: true
+  });
+
+  reg(HIDDEN_USERS, {
+    scope: "world",
+    config: false,
+    type: Array,
+    default: [],
+    onChange: () => Hooks.callAll("ginzzzuPortraitVisibilityChanged")
+  });
+
+  game.settings.registerMenu(MODULE_ID, "hiddenPortraitUsersMenu", {
+    name: game.i18n.localize(PLAYER_MENU + ".name"),
+    label: game.i18n.localize(PLAYER_MENU + ".open"),
+    hint: game.i18n.localize(PLAYER_MENU + ".hint"),
+    icon: "fas fa-eye-slash",
+    type: HiddenPortraitUsersConfig,
+    restricted: true
   });
 
   reg("performanceMode", {
@@ -1123,17 +1158,6 @@ Hooks.once("init", () => {
     requiresReload: false
   });
 
-  // === NPC Dock: предпочтения (клиент / Client) ===
-  reg("npcDockFolder", {
-    name: game.i18n.localize("GINZZZUPORTRAITS.Settings.npcDockFolder.name"),
-    hint: game.i18n.localize("GINZZZUPORTRAITS.Settings.npcDockFolder.hint"),
-    scope: "world",
-    config: true,
-    type: String,
-    default: "all",
-    requiresReload: true
-  });
-
   // Show group/party actors in the Source dropdown (world setting)
   reg("showGroupActorsInSources", {
     name: game.i18n.localize("GINZZZUPORTRAITS.Settings.showGroupActorsInSources.name"),
@@ -1142,31 +1166,6 @@ Hooks.once("init", () => {
     config: true,
     type: Boolean,
     default: true,
-    requiresReload: true
-  });
-
-  reg("npcDockSearch", {
-    name: game.i18n.localize("GINZZZUPORTRAITS.Settings.npcDockSearch.name"),
-    hint: game.i18n.localize("GINZZZUPORTRAITS.Settings.npcDockSearch.hint"),
-    scope: "world",
-    config: true,
-    type: String,
-    default: "",
-    requiresReload: true
-  });
-
-  reg("npcDockSort", {
-    name: game.i18n.localize("GINZZZUPORTRAITS.Settings.npcDockSort.name"),
-    hint: game.i18n.localize("GINZZZUPORTRAITS.Settings.npcDockSort.hint"),
-    scope: "world",
-    config: true,
-    type: String,
-    choices: {
-      "name-asc": game.i18n.localize("GINZZZUPORTRAITS.sortByName"),
-      "folder-asc": game.i18n.localize("GINZZZUPORTRAITS.sortByFolder"),
-      "folder-foundry": game.i18n.localize("GINZZZUPORTRAITS.sortByFoundry")
-    },
-    default: "name-asc",
     requiresReload: true
   });
 

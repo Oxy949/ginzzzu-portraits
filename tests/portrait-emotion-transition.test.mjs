@@ -20,6 +20,12 @@ function rect(left, top, width = 100, height = 200) {
   return { left, top, width, height, right: left + width, bottom: top + height };
 }
 
+function registerImageHook(globals) {
+  const start = source.indexOf('  Hooks.on("updateActor",', source.indexOf("// React to emotion / customEmotions changes"));
+  const end = source.indexOf("\n});", start);
+  vm.runInNewContext(source.slice(start, end), globals);
+}
+
 test("actor and emotion offset changes update the HUD even when portrait art stays the same", () => {
   const flags = { portraitVerticalOffsetPercent: 10, portraitEmotion: "custom_0",
     customEmotions: [{ verticalOffsetPercent: 20 }, { verticalOffsetPercent: -30 }] };
@@ -29,7 +35,7 @@ test("actor and emotion offset changes update the HUD even when portrait art sta
   const wrapper = { querySelector: () => image, style: { setProperty: (key, value) => properties.set(key, value) } };
   let updateActor, layouts = 0, imageChanges = 0;
   const globals = {
-    ...constants, getPortraitVerticalOffsetPx,
+    ...constants, getPortraitVerticalOffsetPx, pendingPortraitOpens: new Map(),
     document: { documentElement: { clientHeight: 1000 }, getElementById: () => ({ querySelector: () => wrapper }) },
     window: { innerHeight: 1000 },
     Hooks: { on: (_, callback) => { updateActor = callback; } },
@@ -39,9 +45,7 @@ test("actor and emotion offset changes update the HUD even when portrait art sta
     relayoutDomHud: () => layouts++, _applyEmotionImageWithTransition: () => imageChanges++, console
   };
   globals.applyPortraitVerticalOffset = productionFunction("applyPortraitVerticalOffset", "  // Применить «жёсткую»", globals);
-  const start = source.indexOf('  Hooks.on("updateActor",', source.indexOf("// React to emotion / customEmotions changes"));
-  const end = source.indexOf("  // Приём socket-запросов", start);
-  vm.runInNewContext(source.slice(start, end), globals);
+  registerImageHook(globals);
   const offset = () => properties.get("--ginzzzu-config-offset-y");
 
   updateActor(actor, { [constants.FLAG_PORTRAIT_VERTICAL_OFFSET_PERCENT]: 10 });
@@ -113,6 +117,37 @@ function setup({ duration = 320, autofit = true, ratio = 0.5, load, onFrame, onT
   return { old, prepared, wrapper, parent, map, timers, swap: () => swap(wrapper, old, "new.webp"),
     get layouts() { return layouts; }, get loads() { return loads; } };
 }
+
+test("returning to the current portrait cancels the pending decode or either fade", async () => {
+  for (const phase of ["decode", "out", "in"]) {
+    let update, reset = false;
+    const h = setup({ onTransition(image) {
+      if (phase === "out" && image === h.old || phase === "in" && image === h.prepared) clear();
+    } });
+    h.old.src = "https://example.test/old.webp";
+    h.old.style.opacity = "1";
+    h.wrapper.querySelector = () => h.old;
+    registerImageHook({
+      ...constants, Hooks: { on: (_, fn) => { update = fn; } }, pendingPortraitOpens: new Map(),
+      foundry: { utils: { hasProperty: (changes, path) => Object.hasOwn(changes, path) } },
+      document: { getElementById: () => ({ querySelector: () => h.wrapper }) },
+      actorUpdateTouchesPortraitBaseImage: () => false, applyPortraitVerticalOffset() {},
+      _getActorImage: () => h.old.src, URL, console
+    });
+    function clear() {
+      reset = true;
+      update({ id: "a" }, { [constants.FLAG_PORTRAIT_EMOTION]: null });
+    }
+    const pending = h.swap();
+    if (phase === "decode") clear();
+    await pending;
+    assert.ok(reset, phase);
+    assert.equal(h.map.get("a"), h.old);
+    assert.deepEqual(h.parent.children, [h.old]);
+    assert.equal(h.old.style.opacity, "1");
+    assert.equal(h.wrapper.cancelEmotionFade, undefined);
+  }
+});
 
 test("emotion swaps with matching proportions never relayout the row after fading", async () => {
   for (const duration of [0, 320]) {

@@ -1,7 +1,7 @@
 <form class="ginzzzu-ignored-npc-folders-config">
-  <p class="notes">{{localize "GINZZZUPORTRAITS.Settings.ignoredNpcFolders.description"}}</p>
+  <p class="notes">{{localize descriptionKey}}</p>
 
-  {{#if hasFolders}}
+  {{#if items}}
     <div class="ginzzzu-ignored-npc-folders-actions">
       <button type="button" data-action="select-all">
         <i class="fas fa-check-double"></i>
@@ -14,15 +14,15 @@
     </div>
 
     <div class="ginzzzu-ignored-npc-folders-list">
-      {{#each folders}}
+      {{#each items}}
         <label class="ginzzzu-ignored-npc-folders-option">
-          <input type="checkbox" name="folders.{{id}}" {{checked checked}}>
+          <input type="checkbox" name="items.{{id}}" {{checked checked}}>
           <span>{{label}}</span>
         </label>
       {{/each}}
     </div>
   {{else}}
-    <p class="notes">{{localize "GINZZZUPORTRAITS.Settings.ignoredNpcFolders.noFolders"}}</p>
+    <p class="notes">{{localize emptyKey}}</p>
   {{/if}}
 
   <footer class="sheet-footer flexrow">

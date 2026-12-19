@@ -26,6 +26,7 @@
     "allFolders": "(all folders)",
     "groupPrefix": "(Group)",
     "hideAllPortraits": "Hide all portraits",
+    "allInFavorites": "All matching NPCs are in Favorites.",
     "noNPCFound": "No NPCs matching current filters",
     "pcFoldersAll": "All players",
     "pcFoldersNoFolder": "Players without folder",
@@ -56,6 +57,7 @@
       "portraitCustomImageButtonHint": "Select Portrait Image",
       "portraitCustomImageHint": "Optional custom image displayed instead of the actor's default image",
       "clear": "Reset name",
+      "saveError": "Could not save portrait settings.",
       "save": "Save",
       "customEmotionsLabel": "Custom Emotions",
       "addEmotion": "Add Custom Emotion",
@@ -104,6 +106,14 @@
       "hidePortraits": {
         "name": "Do not display portraits",
         "hint": "If enabled, you will not see any character portraits."
+      },
+      "hiddenPortraitUsers": {
+        "name": "Hide portraits for selected players",
+        "open": "Select players",
+        "hint": "Saving immediately hides portraits for the selected players.",
+        "title": "Hide portraits for players",
+        "description": "Check the players who should see no portraits. Uncheck a player to restore their personal preference.",
+        "empty": "There are no players in this world yet."
       },
       "gmForcePortraitHeight": {
         "name": "Force one portrait height for all players",

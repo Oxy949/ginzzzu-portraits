@@ -1,3 +1,4 @@
+import { portraitsHiddenForCurrentUser } from "../settings.js";
 import { MODULE_ID, FLAG_MODULE, FLAG_PORTRAIT_SHOWN, FLAG_CUSTOM_EMOTIONS, FLAG_DISPLAY_NAME, FLAG_PORTRAIT_EMOTION, FLAG_PORTRAIT_HEIGHT_MULTIPLIER, FLAG_PORTRAIT_VERTICAL_OFFSET_PERCENT, FLAG_EMOTION_HEIGHT_MULTIPLIER, FLAG_PORTRAIT_CUSTOM_IMAGE, FLAG_SHOW_STANDARD_EMOTIONS, FLAG_PORTRAIT_BREATHING_MULTIPLIER, EMOTIONS } from "../core/constants.js";
 import { configurePortrait } from "./portrait-config.js";
 import { layoutPortraitNames } from "../core/portraitNameLayout.js";
@@ -498,7 +499,7 @@ const FRAME = {
   // ---- DOM HUD внутри #interface ----
   function getDomHud() {
     // Check if portraits are disabled for this client
-    if (game.settings.get(MODULE_ID, "hidePortraits")) {
+    if (portraitsHiddenForCurrentUser()) {
       return null;
     }
 
@@ -662,6 +663,7 @@ const FRAME = {
 
     _toneApplyToRootVars(root);
     document.getElementById("interface").appendChild(root);
+    Hooks.callAll("ginzzzuPortraitHudCreated", root);
     return root;
   }
 
@@ -2407,6 +2409,12 @@ function _onPortraitClick(ev) {
     _applyPortraitFocus();
   }
 
+  function restoreScenePortraitFocus() {
+    const id = canvas?.scene?.getFlag?.(MODULE_ID, "focusedActorId");
+    const actor = id && game.actors?.get(id);
+    setPortraitFocusByActorId(actor && foundry.utils.getProperty(actor, FLAG_PORTRAIT_SHOWN) ? id : null);
+  }
+
   function setSharedPortraitFocus(actorIdOrNull) {
     const scene = canvas?.scene;
     const value = actorIdOrNull || null;
@@ -3058,6 +3066,7 @@ function _onPortraitClick(ev) {
   // Скрытие одного портрета и отключение эмоций (удаление DOM + FLIP остальных)
   function closeLocalPortrait(actorId) {
     pendingPortraitOpens.delete(actorId);
+    if (_focusedActorId === actorId) setSharedPortraitFocus(null);
     const map = domStore();
     const el = map.get(actorId);
     if (!el) return;
@@ -3071,10 +3080,6 @@ function _onPortraitClick(ev) {
       wrapper.dataset.threeoPortraitClosing = "1";
       // Invalidate a transition which may already be waiting on image decode.
       wrapper.dataset.threeoEmotionTransitionToken = `closing:${Date.now()}:${Math.random()}`;
-    }
-
-    if (_focusedActorId === actorId) {
-      setSharedPortraitFocus(null);
     }
 
     const firstRects = collectFirstRects();
@@ -3141,6 +3146,9 @@ function _onPortraitClick(ev) {
   async function _applyEmotionImageWithTransition(wrapper, imgEl, newSrc) {
       if (!wrapper || !imgEl || !newSrc || wrapper.dataset.threeoPortraitClosing === "1") return;
 
+      // Restore the original image synchronously so a new fade never inherits
+      // an interrupted pose or a half-transparent starting image.
+      wrapper.cancelEmotionFade?.();
       const duration = Number(game.settings.get(MODULE_ID, "emotionImageTransitionMs")) || 0;
       const lockKey = "threeoEmotionTransitionToken";
       const token = String(Date.now()) + ":" + Math.random();
@@ -3200,6 +3208,23 @@ function _onPortraitClick(ev) {
       const prevWillChange = imgEl.style.willChange || "";
       try { imgEl.style.willChange = prevWillChange ? `${prevWillChange}, opacity, transform` : "opacity, transform"; } catch (e) {}
 
+      const cancelFade = () => {
+        if (wrapper.cancelEmotionFade !== cancelFade) return;
+        delete wrapper.cancelEmotionFade;
+        if (preparedImg.isConnected) preparedImg.remove();
+        if (wrapper.dataset.threeoPortraitClosing === "1") return;
+        imgEl.style.transition = prevTransition;
+        imgEl.style.transform = prevTransform;
+        imgEl.style.opacity = prevOpacity;
+        imgEl.style.willChange = prevWillChange;
+      };
+      wrapper.cancelEmotionFade = cancelFade;
+      const interrupted = () => {
+        if (wrapper.dataset[lockKey] === token && imgEl.isConnected) return false;
+        cancelFade();
+        return true;
+      };
+
       // Helper: wait for opacity transition or timeout
       const awaitOpacity = (timeoutMs) => new Promise((resolve) => {
         let done = false;
@@ -3234,24 +3259,14 @@ function _onPortraitClick(ev) {
 
       // Trigger paint then change opacity + transform to start fade-out pose
       await new Promise((r) => requestAnimationFrame(r));
+      if (interrupted()) return;
       imgEl.style.transform = composedOut;
       imgEl.style.opacity = "0";
 
       // Wait for fade-out to complete
       await awaitOpacity(half + 20);
 
-      // If another transition started meanwhile, abort to avoid stomping it
-      if (wrapper.dataset[lockKey] !== token) {
-        // Do not make an image visible again while its portrait is closing.
-        if (wrapper.dataset.threeoPortraitClosing !== "1") {
-          imgEl.style.transition = prevTransition;
-          imgEl.style.transform = prevTransform;
-          if (prevOpacity) imgEl.style.opacity = prevOpacity;
-          else imgEl.style.removeProperty("opacity");
-          try { imgEl.style.willChange = prevWillChange; } catch (e) {}
-        }
-        return;
-      }
+      if (interrupted()) return;
 
       // Instead of swapping src on the same <img> (which on some clients briefly shows
       // the new image before the fade-out completes), create an overlay image and
@@ -3301,17 +3316,7 @@ function _onPortraitClick(ev) {
       await nextAnimationFrame();
       await nextAnimationFrame();
 
-      if (wrapper.dataset[lockKey] !== token) {
-        try { newImgEl.remove(); } catch (e) {}
-        if (wrapper.dataset.threeoPortraitClosing !== "1") {
-          imgEl.style.transition = prevTransition;
-          imgEl.style.transform = prevTransform;
-          if (prevOpacity) imgEl.style.opacity = prevOpacity;
-          else imgEl.style.removeProperty("opacity");
-          try { imgEl.style.willChange = prevWillChange; } catch (e) {}
-        }
-        return;
-      }
+      if (interrupted()) return;
 
       // For fade-in, use a slightly different 'settle' pose so it looks like a changed stance
       const extraIn = "translate3d(0,6px,0) scale(0.985)";
@@ -3324,17 +3329,8 @@ function _onPortraitClick(ev) {
       // Wait for fade-in to complete on the overlay
       await awaitOpacityOn(newImgEl, half + 20);
 
-      if (wrapper.dataset[lockKey] !== token) {
-        try { newImgEl.remove(); } catch (e) {}
-        if (wrapper.dataset.threeoPortraitClosing !== "1") {
-          imgEl.style.transition = prevTransition;
-          imgEl.style.transform = prevTransform;
-          if (prevOpacity) imgEl.style.opacity = prevOpacity;
-          else imgEl.style.removeProperty("opacity");
-          try { imgEl.style.willChange = prevWillChange; } catch (e) {}
-        }
-        return;
-      }
+      if (interrupted()) return;
+      delete wrapper.cancelEmotionFade;
 
       // Replace map entry and remove old element
       try {
@@ -3380,6 +3376,13 @@ function _onPortraitClick(ev) {
     }
   });
   
+  Hooks.on("deleteActor", actor => {
+    if (!actor?.id || actor.isToken) return;
+    if (activePortraitDrag?.actorId === actor.id) finishPortraitDrag(null, { cancelled: true });
+    portraitManualTransforms.delete(actor.id);
+    closeLocalPortrait(actor.id);
+  });
+
   // === Автообновление имён на портретах при rename актёра ===
   Hooks.on("updateActor", (actor, changed) => {
     const flipFlagPath = `flags.${MODULE_ID}.portraitFlipX`;
@@ -3494,17 +3497,29 @@ function registerPortraitSocketHandlers() {
   });
 }
 
-Hooks.once("ready", () => {
-  registerPortraitSocketHandlers();
+let portraitsHidden;
 
-  // log(`Ready. DOM portraits HUD (WAAPI FLIP). MODULE_ID=${MODULE_ID}`);
+function syncPortraitVisibility() {
+  const hidden = portraitsHiddenForCurrentUser();
+  if (hidden === portraitsHidden) return;
+  portraitsHidden = hidden;
+
+  if (hidden) {
+    // Closing portraits normally can change shared focus and actor emotions.
+    if (activePortraitDrag) finishPortraitDrag(null, { cancelled: true });
+    pendingPortraitOpens.clear();
+    const root = document.getElementById("ginzzzu-portrait-layer");
+    root?.querySelectorAll(".ginzzzu-portrait-wrapper").forEach(stopPortraitBreathing);
+    root?.remove();
+    domStore().clear();
+    portraitManualZIndexes.clear();
+    portraitLayerOrder = [];
+    return;
+  }
+
   try {
-    // Skip portrait setup if hidePortraits is enabled for this client
-    if (game.settings.get(MODULE_ID, "hidePortraits")) {
-      return;
-    }
-
     registerPortraitAnimationActivityHandlers();
+    restoreScenePortraitFocus();
 
     // Поднимем уже отмеченные портреты (если есть)
     for (const actor of game.actors ?? []) {
@@ -3523,8 +3538,14 @@ Hooks.once("ready", () => {
   } catch (e) {
     console.error(e);
   }
+}
 
-    // React to emotion / customEmotions changes to keep portrait image in sync with active emotion
+Hooks.once("ready", () => {
+  registerPortraitSocketHandlers();
+  Hooks.on("ginzzzuPortraitVisibilityChanged", syncPortraitVisibility);
+  syncPortraitVisibility();
+
+  // React to emotion / customEmotions changes to keep portrait image in sync with active emotion
   Hooks.on("updateActor", (actor, changes) => {
     try {
       if (!actor?.id) return;
@@ -3539,7 +3560,18 @@ Hooks.once("ready", () => {
       const breathingMultiplierChanged = foundry.utils.hasProperty(changes, FLAG_PORTRAIT_BREATHING_MULTIPLIER);
       const baseImageChanged = actorUpdateTouchesPortraitBaseImage(changes);
 
-      if (!emotionChanged && !customEmotionsChanged && !heightMultiplierChanged && !verticalOffsetChanged && !emotionHeightMultiplierChanged && !customImageChanged && !breathingMultiplierChanged && !baseImageChanged) return;
+      const artChanged = emotionChanged || customEmotionsChanged || customImageChanged || baseImageChanged;
+      if (!artChanged && !heightMultiplierChanged && !verticalOffsetChanged && !emotionHeightMultiplierChanged && !breathingMultiplierChanged) return;
+
+      // An emotion can change before the initial portrait has finished loading.
+      const pending = pendingPortraitOpens.get(actor.id);
+      if (pending && artChanged) {
+        const img = _getActorImage(actor);
+        if (img && img !== pending.img) {
+          openLocalPortrait({ actorId: actor.id, img, name: getActorDisplayName(actor), appendAsNewest: pending.appendAsNewest });
+        }
+        return;
+      }
 
       // Only touch the HUD after confirming this Actor update is relevant.
       // PF2e sheets can emit frequent, deeply nested updates while editing.
@@ -3556,8 +3588,8 @@ Hooks.once("ready", () => {
         applyPortraitVerticalOffset(wrapper, actor);
       }
 
-      const newImg = _getActorImage(actor);
-      if (typeof newImg === "string") {
+      const newImg = artChanged && _getActorImage(actor);
+      if (newImg) {
         let resolvedNewImg = newImg;
         try {
           // Resolve relative paths against document base so they compare correctly
@@ -3565,7 +3597,14 @@ Hooks.once("ready", () => {
         } catch (e) {
           try { resolvedNewImg = new URL(newImg, window.location.href).href; } catch (e2) {}
         }
-        if (imgEl.src !== resolvedNewImg) {
+        if (imgEl.src === resolvedNewImg) {
+          // A -> B -> A while B is decoding or fading: invalidate B even
+          // though the correct image is already mounted.
+          if (wrapper.dataset?.threeoPortraitClosing !== "1" && wrapper.dataset?.threeoEmotionTransitionToken) {
+            delete wrapper.dataset.threeoEmotionTransitionToken;
+            wrapper.cancelEmotionFade?.();
+          }
+        } else {
           _applyEmotionImageWithTransition(wrapper, imgEl, newImg);
         }
       }
@@ -3583,14 +3622,12 @@ Hooks.once("ready", () => {
       console.error("[threeO-portraits] updateActor hook (emotion image) failed:", e);
     }
   });
-
-  // Приём socket-запросов на флип от игроков (обрабатывает только ГМ)
-  registerPortraitSocketHandlers();
 });
 
   // Регистрация хукoв и слушателей, которые используют внутренние функции — внутри IIFE
   Hooks.on("canvasReady", () => {
-  _toneApplyToRootVars();
+    restoreScenePortraitFocus();
+    _toneApplyToRootVars();
 
     // восстановим флип портретов из флага сцены
      try {

@@ -71,16 +71,5 @@ function upsertButton() {
   eyeBtn.insertAdjacentElement("afterend", btn);
 }
 
-Hooks.once("ready", () => {
-  // Портретный HUD может создаться не мгновенно; сделаем несколько попыток
-  // (без таймеров в фоне — просто короткая серия)
-  let tries = 0;
-  const tick = () => {
-    tries += 1;
-    upsertButton();
-    if (!document.getElementById("ginzzzu-player-portrait-toggle-btn") && tries < 20) {
-      setTimeout(tick, 150);
-    }
-  };
-  tick();
-});
+// The GM can remove and recreate the HUD while a player stays connected.
+Hooks.on("ginzzzuPortraitHudCreated", upsertButton);

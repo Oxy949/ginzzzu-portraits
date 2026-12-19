@@ -1008,16 +1008,14 @@ import {
     try { if (getShowActivePortraits()) scheduleMiniDockRebuild(); } catch(e) { /* ignore */ }
   }
 
-  // Снять показ портретов у ВСЕХ актёров (NPC + PLAYER) по одному — надёжно
+  // The token HUD and actor sheets can show actors outside the dock filters.
   async function hideAllPortraitsAllActors() {
-    const actors = (game.actors?.contents ?? []).filter(a => a && (isNPC(a) || isPC(a)));
-    for (const a of actors) {
-      if (foundry.utils.getProperty(a, FLAG_PORTRAIT_SHOWN)) {
-        try { await a.update({ [FLAG_PORTRAIT_SHOWN]: false }); } catch (e) { console.error(e); }
-      }
-    }
-    if (globalThis.GinzzzuPortraits?.closeAllLocalPortraits) {
-      GinzzzuPortraits.closeAllLocalPortraits();
+    const shown = (game.actors?.contents ?? []).filter(actor =>
+      foundry.utils.getProperty(actor, FLAG_PORTRAIT_SHOWN)
+    );
+    for (const actor of shown) {
+      try { await actor.update({ [FLAG_PORTRAIT_SHOWN]: false }); }
+      catch (error) { console.error("[ginzzzu-portraits] Failed to hide portrait", actor.id, error); }
     }
   }
 

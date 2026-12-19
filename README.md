@@ -29,6 +29,10 @@ This module integrates seamlessly with other Foundry features and can be used bo
 # Usage
 After installing, you’ll find a PC/NPC control panel at the bottom of your screen — an intuitive way to manage all your character portraits right on the tabletop.
 
+## Portrait visibility
+
+In the module settings, the GM can open **Hide portraits for selected players**, select one or more players (including offline players), and save. Connected players see the change immediately. Unchecking a player restores their **Do not display portraits** preference. This controls the portrait overlay only. It leaves the shared actor flags and token art unchanged.
+
 ## Panel controls
 - **Left-click** — add or remove portraits on the screen.
 - **Hold the configured panel modifier and left-click** — open the character sheet. Default: `Ctrl` / `Cmd`.
