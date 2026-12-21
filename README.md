@@ -60,9 +60,9 @@ In the module settings, the GM can open **Hide portraits for selected players**,
 
 ## Synchronized portrait movement
 
-On the same scene, clients use the active GM’s window size, sidebar width and effective portrait height to fit the row. Each screen reproduces the relative position, height, scale and tilt while keeping the original image proportions. On a narrower screen the art can overlap more. The GM's personal height is the reference when the forced world height is off. Without a GM reference, clients use their own layout.
+Each client fits the row to its own window and sidebar. Opening the GM's sidebar only affects the GM's row. Each player can set their own portrait height unless the GM enforces a shared height.
 
-Drag previews are limited to about 30 messages per second. Releasing a portrait sends its final pose immediately. Turning off **Animate portrait dragging** still synchronizes the result. Manual poses are held per scene during the session. A player joining the scene receives the active GM's current poses. The module does not write movement frames to scene or actor documents.
+**Sync manual portrait movement** shares the moved portrait's relative screen position, size and tilt. Drag previews are limited to about 30 messages per second. Keeping a portrait in place shares its final position with the scene, including players who join later in the session. Resetting returns it to each client's own row. With sync off, dragging and manual positions stay local. The scene's portrait order is shared in either mode.
 
 ## Emotion panel
 You can now assign expressive emotional states to any portrait. Check settings to switch on/off and allow players to use it.

@@ -1,30 +1,41 @@
-// Manual offsets are relative to the viewport, never to a rotated bounding box.
-// Tilt and scale are absolute so successive drags do not accumulate rounding errors.
-export function encodePortraitPose({ x, y, tilt, scale }, { width, height }) {
-  return { x: x / width, y: y / height, tilt, scale };
+// Cache untransformed flex anchors when the local row changes. Drag events
+// then need no layout reads, regardless of tilt, mirroring or breathing.
+export function portraitSlots({ widths, gap, offsets, centerX, centerY, bottom, viewport, heights, multipliers }) {
+  const total = widths.reduce((sum, width) => sum + width, 0) + gap * Math.max(0, widths.length - 1);
+  const { left, railWidth, leftPadding, rightPadding, top } = offsets;
+  let x = left + centerX + (railWidth + leftPadding - rightPadding - total) / 2;
+  const floor = viewport.height - offsets.bottom;
+  const y = centerY + (bottom ? floor : (top + floor) / 2);
+  return widths.map((width, i) => {
+    // Use the actual pixel-snapped height. Character and emotion multipliers
+    // should still take effect when the art changes after a drag.
+    const height = multipliers[i] > 0 ? heights[i] / multipliers[i] / viewport.height : 0;
+    const slot = { x: x + width / 2, y, height };
+    x += width + gap;
+    return slot;
+  });
 }
 
-export function decodePortraitPose(pose, { width, height }) {
-  if (!pose || ![pose.x, pose.y, pose.tilt, pose.scale].every(Number.isFinite)
-      || pose.scale <= 0 || pose.scale > 4 || Math.abs(pose.tilt) > 180) return null;
-  const x = pose.x * width, y = pose.y * height;
-  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
-  return { x, y, tilt: pose.tilt, scale: pose.scale };
-}
-
-export function validPortraitViewport(view) {
-  return view && [view.width, view.height, view.sidebarWidth, view.dpr, view.portraitHeight].every(Number.isFinite)
-    && view.width > 0 && view.height > 0 && view.width <= 65536 && view.height <= 65536
-    && view.sidebarWidth >= 0 && view.sidebarWidth <= view.width
-    && view.dpr > 0 && view.dpr <= 16 && view.portraitHeight >= 0 && view.portraitHeight <= 2;
-}
-
-// Project horizontal slots and vertical distances independently. Artwork still
-// uses height: 100% and width: auto, so different aspect ratios never stretch it.
-export function projectPortraitOffsets(offsets, sx, sy) {
+// Share the anchor of the moved portrait, independent of each client's slot.
+// Keep the row fit separate from zoom so picking up a remote portrait doesn't
+// clamp its displayed size to the local wheel limits.
+export function encodePortraitPose({ x, y, tilt, scale, fit = 1 }, viewport, slot) {
   return {
-    left: offsets.left * sx, railWidth: offsets.railWidth * sx,
-    leftPadding: offsets.leftPadding * sx, rightPadding: offsets.rightPadding * sx,
-    top: offsets.top * sy, bottom: offsets.bottom * sy
+    x: (slot.x + x) / viewport.width, y: (slot.y + y) / viewport.height,
+    height: slot.height * fit, tilt, scale
   };
+}
+
+export function validPortraitPose(pose) {
+  return !!pose && [pose.x, pose.y, pose.height, pose.tilt, pose.scale].every(Number.isFinite)
+    && pose.height >= 0 && pose.height <= 3 && pose.scale >= 0.1 && pose.scale <= 4
+    && Math.abs(pose.tilt) <= 180;
+}
+
+export function decodePortraitPose(pose, viewport, slot) {
+  if (!slot || !validPortraitPose(pose)) return null;
+  const x = pose.x * viewport.width - slot.x, y = pose.y * viewport.height - slot.y;
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  const fit = slot.height > 0 && pose.height > 0 ? pose.height / slot.height : 1;
+  return { x, y, tilt: pose.tilt, scale: pose.scale, fit };
 }

@@ -201,11 +201,12 @@
 }
 
 #ginzzzu-portrait-layer .ginzzzu-portrait-wrapper {
+  /* Keep the screen anchor independent of the breathing scale. */
+  translate:
+    calc(var(--ginzzzu-manual-x, 0px) + var(--ginzzzu-drag-x, 0px))
+    calc(var(--ginzzzu-manual-y, 0px) + var(--ginzzzu-drag-y, 0px) + var(--ginzzzu-drag-lift, 0px));
   transform:
-    translate(
-      calc(var(--shakeX, 0px) + var(--ginzzzu-manual-x, 0px) + var(--ginzzzu-drag-x, 0px)),
-      calc(var(--bobY, 0px) + var(--ginzzzu-dim-offset-y, 0px) + var(--ginzzzu-manual-y, 0px) + var(--ginzzzu-drag-y, 0px) + var(--ginzzzu-drag-lift, 0px))
-    )
+    translate(var(--shakeX, 0px), calc(var(--bobY, 0px) + var(--ginzzzu-dim-offset-y, 0px)))
     scale(var(--pulse, 1))
     scale(var(--ginzzzu-manual-scale, 1))
     scale(var(--ginzzzu-drag-scale, 1))

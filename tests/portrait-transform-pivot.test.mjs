@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import test from "node:test";
 import { getPortraitTransformAnchor, getPortraitTransformPivotOffset } from "../scripts/core/portraitTransformPivot.js";
-import { decodePortraitPose, encodePortraitPose } from "../scripts/core/portraitSync.js";
+import { decodePortraitPose, encodePortraitPose, validPortraitPose } from "../scripts/core/portraitSync.js";
 
 const source = await readFile(new URL("../scripts/features/portraits.js", import.meta.url), "utf8");
 function section(start, end) {
@@ -51,10 +51,10 @@ function setup() {
     startRect: { width: 300, height: 600 }, lastDx: 0, lastDy: 0, dragScale: 1,
     transformAnchor: { x: 70, y: -180 },
     manualTransform: { x: 30, y: -20, scale: 1.2, tilt: 10 }, dragging: true,
-    wrapper: { classList: { toggle() {} }, style: { setProperty: (key, value) => properties.set(key, value) } } };
+    wrapper: { portraitSlot: { x: 700, y: 920, height: 0.8 }, classList: { toggle() {} }, style: { setProperty: (key, value) => properties.set(key, value) } } };
   const globals = {
     getPortraitTransformAnchor, getPortraitTransformPivotOffset,
-    encodePortraitPose, decodePortraitPose, localViewport: () => state.viewport,
+    encodePortraitPose, decodePortraitPose, validPortraitPose, localViewport: () => state.viewport,
     performance,
     activePortraitDrag: state,
     PORTRAIT_DRAG: { startThresholdPx: 6, minDetachPx: 60, detachRatio: 0.3, maxTiltDeg: 10,
@@ -125,7 +125,7 @@ test("remote previews match the final pose on different viewport sizes without a
   h.updatePortraitDrag(pointer(500, 200));
   const payload = h.getPortraitDragPayload(h.state, "move");
   const saved = h.getPortraitDragFinalManualTransform(h.state);
-  const remote = { ...h.state, remote: true, transformAnchor: null };
+  const remote = { ...h.state, wrapper: { ...h.state.wrapper }, remote: true, transformAnchor: null };
   h.globals.game.user.id = "receiver";
   const key = "drag";
   Object.assign(h.globals, {
@@ -133,6 +133,7 @@ test("remote previews match the final pose on different viewport sizes without a
     getPortraitDragActor: () => ({}), canUserReorderPortrait: () => true, isPortraitDragSyncEnabled: () => true
   });
   const preview = vm.runInNewContext([
+    section("  function normalizePortraitManualTransform(", "  function getPortraitLayerZIndex("),
     section("  function getPortraitDragFinalManualTransform(", "  function userOwnsPortraitActor("),
     section("  function applyPortraitDragVisual(", "  function emitPortraitDragPreview("),
     section("  function applyRemotePortraitDragPreview(", "  function findPortraitDragTarget("),
@@ -141,12 +142,15 @@ test("remote previews match the final pose on different viewport sizes without a
   for (const viewport of [h.state.viewport, { width: 1024, height: 768 }, { width: 3440, height: 1440 }]) {
     remote.displayPose = null;
     h.globals.localViewport = () => viewport;
-    const base = remote.manualTransform = decodePortraitPose(encodePortraitPose(h.state.manualTransform, h.state.viewport), viewport);
+    const slot = remote.wrapper.portraitSlot = { x: viewport.width / 2, y: viewport.height - 37, height: 0.4 };
+    const sourceSlot = h.state.wrapper.portraitSlot;
+    const base = remote.manualTransform = decodePortraitPose(
+      encodePortraitPose(h.state.manualTransform, h.state.viewport, sourceSlot), viewport, slot);
     preview(payload);
     const read = key => Number.parseFloat(h.properties.get("--ginzzzu-drag-" + key));
-    close((base.x + read("x")) / viewport.width, saved.x / h.state.viewport.width, 0.00001);
-    close((base.y + read("y") + read("lift")) / viewport.height, saved.y / h.state.viewport.height, 0.00001);
-    close(base.scale * read("scale"), saved.scale);
+    close((slot.x + base.x + read("x")) / viewport.width, (sourceSlot.x + saved.x) / h.state.viewport.width, 0.00001);
+    close((slot.y + base.y + read("y") + read("lift")) / viewport.height, (sourceSlot.y + saved.y) / h.state.viewport.height, 0.00001);
+    close(slot.height * base.fit * base.scale * read("scale"), sourceSlot.height * saved.scale);
     close(base.tilt + read("tilt"), saved.tilt);
   }
   const end = h.getPortraitDragPayload(h.state, "end", { kept: true, manualTransform: saved });
