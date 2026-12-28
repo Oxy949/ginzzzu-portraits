@@ -347,6 +347,46 @@ body.ginzzzu-sidebar-expanded:not(.ginzzzu-sidebar-content-active).ginzzzu-quick
     user-select: none;
     -webkit-user-drag: none;
     object-position: center top;
+    transition: opacity 180ms ease, transform 180ms ease;
+}
+
+#ginzzzu-npc-dock .item.dock-emotion-transition img,
+#ginzzzu-npc-dock .active-portraits .dock-icon.dock-emotion-transition img {
+  opacity: 0.55;
+  transform: scale(0.96);
+}
+
+#ginzzzu-npc-dock .item .dock-emotion-feedback {
+  position: absolute;
+  z-index: 4;
+  left: 2px;
+  right: 2px;
+  bottom: 2px;
+  padding: 2px 3px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border-radius: 3px;
+  background: rgba(15, 20, 28, 0.85);
+  color: #fff;
+  font-size: 10px;
+  line-height: 1.2;
+  text-align: center;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+
+#ginzzzu-npc-dock .item.show-emotion-feedback .dock-emotion-feedback {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #ginzzzu-npc-dock .item img,
+  #ginzzzu-npc-dock .active-portraits .dock-icon img,
+  #ginzzzu-npc-dock .item .dock-emotion-feedback {
+    transition: none;
+  }
 }
 
 /* Подпись имени NPC на карточке */
@@ -537,6 +577,7 @@ body.ginzzzu-sidebar-expanded:not(.ginzzzu-sidebar-content-active).ginzzzu-quick
   height: 100%;
   object-fit: cover;
   display: block;
+  transition: opacity 180ms ease, transform 180ms ease;
 }
 
 /* Состояния */

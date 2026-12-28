@@ -1,4 +1,4 @@
-import { MODULE_ID, DOCK_ID, FLAG_PORTRAIT_SHOWN, FLAG_FAVORITE, FLAG_DISPLAY_NAME } from "../core/constants.js";
+import { MODULE_ID, DOCK_ID, FLAG_PORTRAIT_SHOWN, FLAG_FAVORITE, FLAG_DISPLAY_NAME, FLAG_CUSTOM_EMOTIONS, FLAG_PORTRAIT_EMOTION, FLAG_EMOTION_HEIGHT_MULTIPLIER } from "../core/constants.js";
 import { isActorInIgnoredNPCFolder } from "../settings.js";
 import { createVirtualDockGrid } from "../core/virtualDockGrid.js";
 import { setDockThumbnail } from "../core/dockThumbnails.js";
@@ -36,6 +36,8 @@ import {
   let cachedPCTypes = null;
   let updateDockPreviewsEnabledCache = null;
   const dockPreviewCache = new Map();
+  const pendingDockEmotionChanges = new Set();
+  const dockEmotionFeedbackTimers = new WeakMap();
   const npcGrids = new WeakMap();
   let textCollator = null;
   let collatorLanguage = null;
@@ -230,7 +232,25 @@ import {
     if (!name) return "";
 
     const folderPath = getFolderPath(actor);
-    return folderPath ? `${name}\n${folderPath}` : name;
+    const activeEmotion = getActiveDockEmotionLabel(actor);
+    return [
+      name,
+      folderPath,
+      activeEmotion
+        ? `${game.i18n.localize("GINZZZUPORTRAITS.PortraitConfig.activeEmotion")}: ${activeEmotion}`
+        : ""
+    ].filter(Boolean).join("\n");
+  }
+
+  function getActiveDockEmotionLabel(actor) {
+    if (!actor) return "";
+    const key = String(foundry.utils.getProperty(actor, FLAG_PORTRAIT_EMOTION) ?? "");
+    const match = /^custom_(\d+)$/.exec(key);
+    if (!match) return "";
+    const emotion = getDockCustomEmotions(actor)[Number(match[1])];
+    if (!emotion) return "";
+    return String(emotion.name || emotion.displayName
+      || game.i18n.localize("GINZZZUPORTRAITS.PortraitConfig.unnamedEmotion"));
   }
 
   function getLegacyDockDisplayName(actor) {
@@ -274,6 +294,7 @@ import {
     img.decoding = "async";
     img.alt = preview.accessibleName || "";
     img.draggable = false;
+    img.dataset.dockSource = preview.image;
     setDockThumbnail(img, preview.image);
     return img;
   }
@@ -283,6 +304,18 @@ import {
     const preview = getDockPreview(actor);
     const image = element.querySelector("img");
     if (image) {
+      if (image.dataset.dockSource !== preview.image) {
+        image.dataset.dockSource = preview.image;
+        const transitionId = String((Number(element.dataset.dockTransitionId) || 0) + 1);
+        element.dataset.dockTransitionId = transitionId;
+        element.classList.add("dock-emotion-transition");
+        const finish = () => {
+          if (element.dataset.dockTransitionId === transitionId)
+            element.classList.remove("dock-emotion-transition");
+        };
+        image.addEventListener("load", finish, { once: true });
+        setTimeout(finish, 1000);
+      }
       setDockThumbnail(image, preview.image);
       if (image.alt !== preview.accessibleName) image.alt = preview.accessibleName;
     }
@@ -321,6 +354,76 @@ import {
     for (const element of root.querySelectorAll("[data-actor-id]")) {
       const actor = game.actors?.get(element.dataset.actorId);
       if (actor) applyDockPreviewToElement(element, actor);
+    }
+  }
+
+  function getDockCustomEmotions(actor) {
+    if (!actor) return [];
+    const emotions = foundry.utils.getProperty(actor, FLAG_CUSTOM_EMOTIONS);
+    return Array.isArray(emotions) ? emotions : [];
+  }
+
+  function canCycleDockEmotion(actorId) {
+    const actor = game.actors?.get(actorId);
+    return !!actor && getDockCustomEmotions(actor).length > 0;
+  }
+
+  function showDockEmotionFeedback(actorId, label) {
+    const root = document.getElementById(DOCK_ID);
+    if (!root) return;
+    const escapedActorId = globalThis.CSS?.escape
+      ? globalThis.CSS.escape(String(actorId))
+      : String(actorId).replace(/["\\]/g, "\\$&");
+    for (const card of root.querySelectorAll(`.item[data-actor-id="${escapedActorId}"]`)) {
+      let badge = card.querySelector(".dock-emotion-feedback");
+      if (!badge) {
+        badge = document.createElement("span");
+        badge.className = "dock-emotion-feedback";
+        card.appendChild(badge);
+      }
+      badge.textContent = label;
+      card.classList.add("show-emotion-feedback");
+      clearTimeout(dockEmotionFeedbackTimers.get(card));
+      dockEmotionFeedbackTimers.set(card, setTimeout(() => {
+        card.classList.remove("show-emotion-feedback");
+      }, 1100));
+    }
+  }
+
+  async function cycleDockEmotion(actorId, direction) {
+    if (pendingDockEmotionChanges.has(actorId)) return;
+    const actor = game.actors?.get(actorId);
+    if (!actor) return;
+    const customs = getDockCustomEmotions(actor);
+    if (!customs.length) return;
+
+    const currentKey = String(foundry.utils.getProperty(actor, FLAG_PORTRAIT_EMOTION) ?? "none");
+    const match = /^custom_(\d+)$/.exec(currentKey);
+    const selectedCustomIndex = match ? Number(match[1]) : -1;
+    const currentIndex = selectedCustomIndex >= 0 && selectedCustomIndex < customs.length
+      ? selectedCustomIndex + 1
+      : 0;
+    const nextIndex = (currentIndex + (direction > 0 ? 1 : -1) + customs.length + 1) % (customs.length + 1);
+    const nextEmotion = nextIndex === 0 ? null : customs[nextIndex - 1];
+    const rawHeight = Number(nextEmotion?.heightMultiplier);
+    const heightMultiplier = nextEmotion
+      ? (Number.isFinite(rawHeight) && rawHeight >= 0 ? rawHeight : 1)
+      : null;
+
+    pendingDockEmotionChanges.add(actorId);
+    try {
+      await actor.update({
+        [FLAG_PORTRAIT_EMOTION]: nextEmotion ? `custom_${nextIndex - 1}` : null,
+        [FLAG_EMOTION_HEIGHT_MULTIPLIER]: heightMultiplier
+      });
+      const label = nextEmotion
+        ? String(nextEmotion.name || nextEmotion.displayName || game.i18n.localize("GINZZZUPORTRAITS.PortraitConfig.unnamedEmotion"))
+        : game.i18n.localize("GINZZZUPORTRAITS.PortraitConfig.basePortrait");
+      showDockEmotionFeedback(actorId, label);
+    } catch (error) {
+      console.error("[ginzzzu-portraits] Failed to cycle dock emotion", actorId, error);
+    } finally {
+      pendingDockEmotionChanges.delete(actorId);
     }
   }
 
@@ -424,7 +527,10 @@ import {
 
 
 
-    attachDockWheelScrolling(root);
+    attachDockWheelScrolling(root, {
+      canCycleEmotion: canCycleDockEmotion,
+      cycleEmotion: cycleDockEmotion
+    });
 
 
 
@@ -1017,8 +1123,9 @@ import {
     const nameChanged = hasChangedPath(diff, "name");
     const baseImageChanged = actorUpdateTouchesPortraitBaseImage(diff);
     const displayNameChanged = hasChangedModuleFlag(moduleFlagKeys, "displayName");
-    const syncedPreviewChanged = getUpdateDockPreviews() &&
-      hasAnyChangedModuleFlag(moduleFlagKeys, DOCK_SYNCED_PREVIEW_MODULE_FLAGS);
+    const syncedPreviewChanged =
+      (getUpdateDockPreviews() && hasAnyChangedModuleFlag(moduleFlagKeys, DOCK_SYNCED_PREVIEW_MODULE_FLAGS))
+      || hasChangedModuleFlag(moduleFlagKeys, "portraitEmotion");
 
     if (nameChanged || baseImageChanged || displayNameChanged || syncedPreviewChanged) {
       refreshActorDockPreview(actor);

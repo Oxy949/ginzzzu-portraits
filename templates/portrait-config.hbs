@@ -1,4 +1,19 @@
 <form class="ginzzzu-portrait-config">
+  <div class="portrait-config-topbar">
+    <div class="portrait-config-tabs" role="tablist">
+      <button type="button" class="portrait-config-tab is-active" data-config-tab="portrait" role="tab" aria-selected="true">{{localize "GINZZZUPORTRAITS.PortraitConfig.portraitTab"}}</button>
+      <button type="button" class="portrait-config-tab" data-config-tab="emotions" role="tab" aria-selected="false">{{customEmotionsLabel}} <span class="emotion-count">{{emotions.length}}</span></button>
+    </div>
+    <label class="portrait-theme-control">
+      <span>{{localize "GINZZZUPORTRAITS.PortraitConfig.theme"}}</span>
+      <select class="portrait-theme-select">
+        <option value="auto">{{localize "GINZZZUPORTRAITS.PortraitConfig.themeAuto"}}</option>
+        <option value="light">{{localize "GINZZZUPORTRAITS.PortraitConfig.themeLight"}}</option>
+        <option value="dark">{{localize "GINZZZUPORTRAITS.PortraitConfig.themeDark"}}</option>
+      </select>
+    </label>
+  </div>
+  <div class="portrait-config-panel is-active" data-config-panel="portrait" role="tabpanel">
   <!-- Отображаемое имя -->
   <div class="form-group display-name-section">
     <label>{{label}}</label>
@@ -107,12 +122,15 @@
     <p class="notes">{{portraitBreathingMultiplierHint}}</p>
   </div>
 
-  <hr class="section-divider" />
-
-  <!-- Кастомные эмоции -->
-  <section class="emotions-section">
+  </div>
+  <section class="emotions-section portrait-config-panel" data-config-panel="emotions" role="tabpanel" hidden>
     <header class="section-header">
-      <h3 class="section-title">{{customEmotionsLabel}}</h3>
+      <div class="emotion-heading-actions">
+        <h3 class="section-title">{{customEmotionsLabel}}</h3>
+        <button type="button" class="emotion-add-btn" title="{{addEmotionLabel}}" aria-label="{{addEmotionLabel}}">
+          <i class="fas fa-plus"></i>
+        </button>
+      </div>
 
       <div class="form-group emotion-show-standard">
         <label class="inline-checkbox">
@@ -128,22 +146,28 @@
     </header>
 
     <!-- Список эмоций -->
-    <div class="emotions-list">
-    {{#each emotions as |emotion idx|}}
-        {{> "modules/ginzzzu-portraits/templates/portrait-config-emotion-item.hbs"
-        emotion=emotion
-        idx=idx
-        motions=../motions
-        colors=../colors
-        }}
-    {{/each}}
+    <div class="emotions-workspace">
+      <div class="emotions-sidebar">
+        <div class="emotion-base-row">
+          <span class="emotion-base-label"><i class="fas fa-user"></i> {{localize "GINZZZUPORTRAITS.PortraitConfig.basePortrait"}}</span>
+          <button type="button" class="emotion-activate-btn" title="{{localize 'GINZZZUPORTRAITS.PortraitConfig.setActiveEmotion'}}" aria-label="{{localize 'GINZZZUPORTRAITS.PortraitConfig.setActiveEmotion'}}" aria-pressed="false">
+            <i class="fas fa-check-circle"></i>
+          </button>
+        </div>
+        <div class="emotions-list">
+          {{#each emotions as |emotion idx|}}
+            {{> "modules/ginzzzu-portraits/templates/portrait-config-emotion-item.hbs"
+              emotion=emotion
+              idx=idx
+              motions=../motions
+              colors=../colors
+            }}
+          {{/each}}
+        </div>
+      </div>
+      <div class="emotion-detail-panel">
+        <p class="emotion-empty-state">{{localize "GINZZZUPORTRAITS.PortraitConfig.noEmotionSelected"}}</p>
+      </div>
     </div>
-
-
-
-    <!-- Кнопка добавления -->
-    <button type="button" class="emotion-add-btn">
-      <i class="fas fa-plus"></i> {{addEmotionLabel}}
-    </button>
   </section>
 </form>
