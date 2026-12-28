@@ -1,5 +1,5 @@
 // features/portraitConfig.js
-import { MODULE_ID, FLAG_DISPLAY_NAME, FLAG_CUSTOM_EMOTIONS, EMOTION_MOTIONS, EMOTION_COLORS, FLAG_SHOW_STANDARD_EMOTIONS, FLAG_PORTRAIT_HEIGHT_MULTIPLIER, FLAG_PORTRAIT_VERTICAL_OFFSET_PERCENT, FLAG_PORTRAIT_CUSTOM_IMAGE, FLAG_PORTRAIT_BREATHING_MULTIPLIER } from "../core/constants.js";
+import { MODULE_ID, FLAG_DISPLAY_NAME, FLAG_CUSTOM_EMOTIONS, EMOTION_MOTIONS, EMOTION_COLORS, FLAG_SHOW_STANDARD_EMOTIONS, FLAG_PORTRAIT_HEIGHT_MULTIPLIER, FLAG_PORTRAIT_VERTICAL_OFFSET_PERCENT, FLAG_PORTRAIT_CUSTOM_IMAGE, FLAG_PORTRAIT_BREATHING_MULTIPLIER, FLAG_PORTRAIT_EMOTION, FLAG_EMOTION_HEIGHT_MULTIPLIER } from "../core/constants.js";
 import { getCustomEmotions } from "./custom-emotions.js";
 import { normalizePortraitOffsetPercent } from "../core/portraitOffsets.js";
 
@@ -115,10 +115,14 @@ export async function configurePortrait(ev, actorSheet) {
 
   // Диалог с изменяемой шириной (адаптируется к окну и ресайзится мышкой)
   const viewportWidth = window.innerWidth || 960;
-  const dialogWidth   = Math.max(480, Math.min(viewportWidth - 200, 900));
+  const dialogWidth   = Math.max(280, Math.min(viewportWidth - 80, 900));
 
   return new Promise((resolve) => {
     let isResolved = false;
+    let restoreSelectedEditor = () => {};
+    let themeObserver = null;
+    let themeMediaQuery = null;
+    let themeMediaHandler = null;
 
     const dialog = new Dialog({
       title,
@@ -183,11 +187,16 @@ export async function configurePortrait(ev, actorSheet) {
               updates[FLAG_SHOW_STANDARD_EMOTIONS] = !!showStd;
 
               // Save custom emotions
+              restoreSelectedEditor();
               const emotionItems = html.find('.ginzzzu-emotion-item');
               const emotions = [];
+              let activeSavedIndex = null;
+              let hadActiveCustom = false;
 
               emotionItems.each((idx, elem) => {
                 const $elem          = $(elem);
+                const isActive      = $elem.hasClass('is-active-emotion');
+                if (isActive) hadActiveCustom = true;
                 const emoji          = String($elem.find('input.emotion-emoji').val() ?? "").trim();
                 const name           = String($elem.find('input.emotion-name').val() ?? "").trim();
                 const displayName    = String($elem.find('input.emotion-display-name').val() ?? "").trim();
@@ -205,11 +214,19 @@ export async function configurePortrait(ev, actorSheet) {
                   imagePath.length > 0;
 
                 if (hasAny) {
+                  if (isActive) activeSavedIndex = emotions.length;
                   emotions.push({ emoji, name, displayName, imagePath, animation, colorIntensity, heightMultiplier, verticalOffsetPercent });
                 }
               });
 
               updates[FLAG_CUSTOM_EMOTIONS] = emotions;
+              if (html.find('.emotion-base-row.is-active-emotion').length || hadActiveCustom) {
+                updates[FLAG_PORTRAIT_EMOTION] = activeSavedIndex === null ? null : `custom_${activeSavedIndex}`;
+                const activeHeight = Number(emotions[activeSavedIndex]?.heightMultiplier);
+                updates[FLAG_EMOTION_HEIGHT_MULTIPLIER] = activeSavedIndex === null
+                  ? null
+                  : (Number.isFinite(activeHeight) && activeHeight >= 0 ? activeHeight : 1);
+              }
               await actor.update(updates);
             } catch (err) {
               console.error(
@@ -228,23 +245,156 @@ export async function configurePortrait(ev, actorSheet) {
       },
       default: "save",
       close: () => {
+        themeObserver?.disconnect();
+        themeMediaQuery?.removeEventListener?.('change', themeMediaHandler);
         if (!isResolved) {
           isResolved = true;
           resolve();
         }
       },
       render: (html) => {
-        // Хэндлер удаления эмоции
+        themeObserver?.disconnect();
+        themeMediaQuery?.removeEventListener?.('change', themeMediaHandler);
+        const dialogElement = $(dialog.element);
+        dialogElement.addClass('ginzzzu-portrait-config-dialog');
+        const themeKey = 'ginzzzu-portraits:portrait-config-theme';
+        let theme = 'auto';
+        try { theme = localStorage.getItem(themeKey) || 'auto'; } catch (_) {}
+        if (!['auto', 'light', 'dark'].includes(theme)) theme = 'auto';
+        const foundryTheme = () => {
+          if (document.body.classList.contains('theme-dark')) return 'dark';
+          if (document.body.classList.contains('theme-light')) return 'light';
+          return window.matchMedia?.('(prefers-color-scheme: dark)')?.matches ? 'dark' : 'light';
+        };
+        const applyTheme = () => {
+          const effectiveTheme = theme === 'auto' ? foundryTheme() : theme;
+          dialogElement
+            .attr('data-portrait-theme', effectiveTheme)
+            .toggleClass('theme-dark', effectiveTheme === 'dark')
+            .toggleClass('theme-light', effectiveTheme === 'light');
+        };
+        applyTheme();
+        themeObserver = new MutationObserver(() => {
+          if (theme === 'auto') applyTheme();
+        });
+        themeObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+        themeMediaQuery = window.matchMedia?.('(prefers-color-scheme: dark)') ?? null;
+        themeMediaHandler = () => {
+          if (theme === 'auto') applyTheme();
+        };
+        themeMediaQuery?.addEventListener?.('change', themeMediaHandler);
+        html.find('.portrait-theme-select').val(theme).on('change', function() {
+          theme = String($(this).val());
+          applyTheme();
+          try { localStorage.setItem(themeKey, theme); } catch (_) {}
+        });
+
+        const fitDialogToActiveTab = () => {
+          if (!dialogElement[0]?.isConnected) return;
+          dialogElement.css('height', 'auto');
+          dialogElement.find('.window-content').css('height', 'auto').scrollTop(0);
+        };
+        const tabs = html.find('.portrait-config-tab');
+        tabs.on('click', function() {
+          const tab = $(this).data('configTab');
+          tabs.each((_, button) => {
+            const active = $(button).data('configTab') === tab;
+            $(button).toggleClass('is-active', active).attr('aria-selected', String(active));
+          });
+          html.find('.portrait-config-panel').each((_, panel) => {
+            const active = $(panel).data('configPanel') === tab;
+            $(panel).toggleClass('is-active', active).prop('hidden', !active);
+          });
+          fitDialogToActiveTab();
+        });
+        fitDialogToActiveTab();
+        requestAnimationFrame(fitDialogToActiveTab);
+
+        const emotionsList = html.find('.emotions-list');
+        const detailPanel = html.find('.emotion-detail-panel');
+        const baseEmotionButton = html.find('.emotion-base-row .emotion-activate-btn');
+        const setActiveEmotion = ($button) => {
+          html.find('.emotion-activate-btn')
+            .removeClass('is-active')
+            .attr('aria-pressed', 'false')
+            .closest('.ginzzzu-emotion-item, .emotion-base-row')
+            .removeClass('is-active-emotion');
+          $button.addClass('is-active')
+            .attr('aria-pressed', 'true')
+            .closest('.ginzzzu-emotion-item, .emotion-base-row')
+            .addClass('is-active-emotion');
+        };
+        const currentEmotionKey = foundry.utils.getProperty(actor, FLAG_PORTRAIT_EMOTION);
+        const customMatch = /^custom_(\d+)$/.exec(String(currentEmotionKey ?? ''));
+        if (customMatch) {
+          const item = emotionsList.children('.ginzzzu-emotion-item').eq(Number(customMatch[1]));
+          if (item.length) setActiveEmotion(item.find('.emotion-activate-btn'));
+        } else if (currentEmotionKey == null || currentEmotionKey === 'none') {
+          setActiveEmotion(baseEmotionButton);
+        }
+        html.on('click', '.emotion-activate-btn', function(e) {
+          e.preventDefault();
+          setActiveEmotion($(this));
+        });
+        let selectedEmotionItem = null;
+        const updateEmotionCount = () => {
+          html.find('.emotion-count').text(emotionsList.children('.ginzzzu-emotion-item').length);
+        };
+        const updateEmotionSummary = ($item, updateImage = false) => {
+          const fields = selectedEmotionItem?.[0] === $item[0] ? detailPanel : $item;
+          const name = String(fields.find('.emotion-name').val() ?? '').trim();
+          const path = String(fields.find('.emotion-path').val() ?? '').trim();
+          const fallback = game.i18n.localize('GINZZZUPORTRAITS.PortraitConfig.unnamedEmotion');
+          $item.find('.emotion-list-name').text(name || fallback);
+          $item.find('.emotion-list-path').text(path);
+          $item.find('.emotion-select-btn').attr('title', name || fallback);
+          const image = $item.find('.emotion-list-thumbnail');
+          if (updateImage) {
+            if (path) image.attr('src', path);
+            else image.removeAttr('src');
+          }
+        };
+        restoreSelectedEditor = () => {
+          if (!selectedEmotionItem?.length) return;
+          selectedEmotionItem.append(detailPanel.children('.emotion-content'));
+          selectedEmotionItem.removeClass('is-selected');
+          selectedEmotionItem = null;
+        };
+        const selectEmotionItem = ($item) => {
+          if (!$item?.length || selectedEmotionItem?.[0] === $item[0]) return;
+          restoreSelectedEditor();
+          selectedEmotionItem = $item;
+          $item.addClass('is-selected');
+          detailPanel.append($item.children('.emotion-content'));
+          detailPanel.find('.emotion-empty-state').hide();
+          detailPanel.scrollTop(0);
+        };
+        html.on('click', '.emotion-select-btn', function(e) {
+          e.preventDefault();
+          selectEmotionItem($(this).closest('.ginzzzu-emotion-item'));
+        });
+        html.on('input change', '.emotion-name, .emotion-path', function(event) {
+          if (selectedEmotionItem) {
+            updateEmotionSummary(selectedEmotionItem, event.type === 'change' && $(this).is('.emotion-path'));
+          }
+        });
+
         const removeEmotionHandler = (e) => {
           e.preventDefault();
-          $(e.currentTarget).closest('.ginzzzu-emotion-item').remove();
-        };
-
-        // Хэндлер сворачивания/разворачивания эмоции
-        const toggleEmotionHandler = (e) => {
-          e.preventDefault();
           const $item = $(e.currentTarget).closest('.ginzzzu-emotion-item');
-          $item.toggleClass('collapsed');
+          const replacement = $item.next('.ginzzzu-emotion-item').length
+            ? $item.next('.ginzzzu-emotion-item')
+            : $item.prev('.ginzzzu-emotion-item');
+          const wasSelected = selectedEmotionItem?.[0] === $item[0];
+          const wasActive = $item.hasClass('is-active-emotion');
+          if (wasSelected) restoreSelectedEditor();
+          $item.remove();
+          if (wasActive) setActiveEmotion(baseEmotionButton);
+          if (wasSelected && replacement.length) selectEmotionItem(replacement);
+          if (!emotionsList.children('.ginzzzu-emotion-item').length) {
+            detailPanel.find('.emotion-empty-state').show();
+          }
+          updateEmotionCount();
         };
 
         // Хэндлер перемещения эмоции вверх
@@ -253,12 +403,7 @@ export async function configurePortrait(ev, actorSheet) {
           const $item = $(e.currentTarget).closest('.ginzzzu-emotion-item');
           const $prev = $item.prev('.ginzzzu-emotion-item');
           if ($prev.length > 0) {
-            // Добавляем анимацию
-            $item.css('animation', 'none');
-            setTimeout(() => {
-              $prev.before($item);
-              $item.css('animation', '');
-            }, 10);
+            $prev.before($item);
           }
         };
 
@@ -268,12 +413,7 @@ export async function configurePortrait(ev, actorSheet) {
           const $item = $(e.currentTarget).closest('.ginzzzu-emotion-item');
           const $next = $item.next('.ginzzzu-emotion-item');
           if ($next.length > 0) {
-            // Добавляем анимацию
-            $item.css('animation', 'none');
-            setTimeout(() => {
-              $next.after($item);
-              $item.css('animation', '');
-            }, 10);
+            $next.after($item);
           }
         };
 
@@ -282,12 +422,6 @@ export async function configurePortrait(ev, actorSheet) {
           root.find('.emotion-remove-btn')
             .off('click.ginzzzuRemoveEmotion')
             .on('click.ginzzzuRemoveEmotion', removeEmotionHandler);
-        };
-
-        const bindToggleHandlers = (root) => {
-          root.find('.emotion-toggle-btn')
-            .off('click.ginzzzuToggle')
-            .on('click.ginzzzuToggle', toggleEmotionHandler);
         };
 
         const bindMoveHandlers = (root) => {
@@ -307,8 +441,7 @@ export async function configurePortrait(ev, actorSheet) {
               e.preventDefault();
 
               const $btn   = $(e.currentTarget);
-              const $item  = $btn.closest('.ginzzzu-emotion-item');
-              const $input = $item.find('.emotion-path');
+              const $input = $btn.closest('.emotion-content').find('.emotion-path');
 
               if ($input.length === 0) return;
 
@@ -357,10 +490,10 @@ export async function configurePortrait(ev, actorSheet) {
 
         // Уже отрендеренные эмоции
         bindRemoveHandlers(html);
-        bindToggleHandlers(html);
         bindMoveHandlers(html);
         bindFilePickers(html);
         bindPortraitImagePicker(html);
+        selectEmotionItem(emotionsList.children('.ginzzzu-emotion-item').first());
 
         // Delegation also covers emotion sliders added after the dialog opens.
         html.on('input change', '.vertical-offset-section input[type="range"]', function() {
@@ -452,6 +585,7 @@ export async function configurePortrait(ev, actorSheet) {
           const emotion = {
             emoji: "",
             name: "",
+            displayName: "",
             imagePath: "",
             animation: "none",
             colorIntensity: "none",
@@ -469,9 +603,11 @@ export async function configurePortrait(ev, actorSheet) {
           const $item = $(newEmotionHtml);
           emotionsList.append($item);
           bindRemoveHandlers($item);
-          bindToggleHandlers($item);
           bindMoveHandlers($item);
-          bindFilePickers($item); // <-- важно для новых элементов
+          bindFilePickers($item);
+          updateEmotionCount();
+          selectEmotionItem($item);
+          detailPanel.find('.emotion-name').trigger('focus');
         });
       }
 

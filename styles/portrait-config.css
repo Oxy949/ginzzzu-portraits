@@ -1,201 +1,3 @@
-.ginzzzu-portrait-config {
-  display: flex;
-  flex-direction: column;
-}
-
-.ginzzzu-portrait-config .ginzzzu-emotion-item {
-  background: rgba(255, 255, 255, 0.1);
-  padding: 12px;
-  margin-bottom: 12px;
-  border-radius: 4px;
-  border-left: 3px solid #6ba8db;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  animation: slideIn 0.3s ease-out;
-}
-
-@keyframes slideIn {
-  from {
-    opacity: 0;
-    transform: translateY(-10px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes slideOut {
-  from {
-    opacity: 1;
-    transform: translateY(0);
-  }
-  to {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-}
-
-.emotion-content {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  max-height: 1000px;
-  overflow: hidden;
-  transition: max-height 0.3s ease, opacity 0.3s ease;
-  opacity: 1;
-}
-
-.ginzzzu-emotion-item.collapsed .emotion-content {
-  max-height: 0;
-  opacity: 0;
-  overflow: hidden;
-}
-
-.emotion-toggle-btn {
-  background: #6ba8db !important;
-  border: none !important;
-  color: white;
-  padding: 0px !important;
-  border-radius: 3px;
-  cursor: pointer;
-  flex-shrink: 0;
-  height: 32px;
-  width: 32px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  transition: background-color 0.15s ease, transform 0.3s ease;
-  line-height: 1;
-}
-
-.emotion-toggle-btn:hover {
-  background: #357abd !important;
-}
-
-.ginzzzu-emotion-item.collapsed .emotion-toggle-btn {
-  transform: rotate(180deg);
-}
-
-.ginzzzu-portrait-config .emotion-row {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-  width: 100%;
-  flex-wrap: wrap;
-}
-
-.emotion-row.emotion-header {
-  align-items: center;
-}
-
-.emotion-row.emotion-header .emotion-toggle-btn {
-  align-self: flex-start;
-  flex-shrink: 0;
-}
-
-.ginzzzu-portrait-config .emotion-row .form-group {
-  flex: 1;
-  min-width: 120px;
-}
-
-.emotion-remove-btn {
-  background: #cc4125 !important;
-  border: none !important;
-  color: white;
-  padding: 0px !important;
-  border-radius: 3px;
-  cursor: pointer;
-  flex-shrink: 0;
-  height: 32px;
-  width: 32px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  transition: background-color 0.15s ease;
-  line-height: 1;
-}
-
-.emotion-remove-btn:hover {
-  background: #a63520 !important;
-}
-
-.emotion-action-buttons {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  flex-shrink: 0;
-}
-
-.emotion-move-up-btn,
-.emotion-move-down-btn {
-  background: #4a90e2 !important;
-  border: none !important;
-  color: white;
-  padding: 0px !important;
-  border-radius: 3px;
-  cursor: pointer;
-  flex-shrink: 0;
-  height: 32px;
-  width: 32px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  transition: background-color 0.15s ease;
-  line-height: 1;
-}
-
-.emotion-move-up-btn:hover,
-.emotion-move-down-btn:hover {
-  background: #357abd !important;
-}
-
-.emotion-toggle-btn i,
-.emotion-move-up-btn i,
-.emotion-move-down-btn i,
-.emotion-remove-btn i {
-  margin: 0;
-}
-
-.emotion-remove-btn {
-  background: #cc4125 !important;
-  border: none !important;
-  color: white;
-  padding: 0px !important;
-  border-radius: 3px;
-  cursor: pointer;
-  flex-shrink: 0;
-  height: 32px;
-  width: 32px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  transition: background-color 0.15s ease;
-  line-height: 1;
-}
-
-.emotion-remove-btn:hover {
-  background: #a63520 !important;
-}
-
-.emotion-add-btn {
-  background: #2d5016 !important;
-  border: 1px solid #4a7c20 !important;
-  color: white;
-  padding: 10px 16px;
-  border-radius: 4px;
-  cursor: pointer;
-  width: 100%;
-  font-size: 0.95em;
-  font-weight: 500;
-  margin-bottom: 12px;
-}
-
-.emotion-add-btn:hover {
-  background: #3a9c2d !important;
-}
-
 /* Portrait height multiplier slider styles */
 .portrait-height-multiplier-section .form-fields,
 .portrait-breathing-multiplier-section .form-fields,
@@ -293,4 +95,478 @@
   color: var(--color-text-dark-secondary, #777);
   font-size: 0.92em;
   line-height: 1.35;
+}
+
+/* Actor portrait dialog */
+.ginzzzu-portrait-config-dialog {
+  --portrait-config-surface: rgba(127, 127, 127, 0.08);
+  --portrait-config-border: rgba(127, 127, 127, 0.35);
+  --portrait-config-accent: #5684bb;
+}
+
+.ginzzzu-portrait-config-dialog[data-portrait-theme="light"] {
+  color-scheme: light;
+  --portrait-config-bg: #f2f0e9;
+  --portrait-config-fg: #24292f;
+  --portrait-config-surface: #fffdf8;
+  --portrait-config-border: #b8b8b0;
+  --portrait-config-accent: #285d98;
+  --portrait-config-input: #fff;
+}
+
+.ginzzzu-portrait-config-dialog[data-portrait-theme="dark"] {
+  color-scheme: dark;
+  --portrait-config-bg: #1d222a;
+  --portrait-config-fg: #eef0f4;
+  --portrait-config-surface: #2a313b;
+  --portrait-config-border: #586574;
+  --portrait-config-accent: #8ebcff;
+  --portrait-config-input: #171d24;
+}
+
+.ginzzzu-portrait-config-dialog[data-portrait-theme="light"] .window-content,
+.ginzzzu-portrait-config-dialog[data-portrait-theme="dark"] .window-content {
+  background: var(--portrait-config-bg);
+  color: var(--portrait-config-fg);
+}
+
+.ginzzzu-portrait-config-dialog .window-content {
+  max-height: calc(100vh - 100px);
+  overflow-y: auto;
+}
+
+.ginzzzu-portrait-config-dialog .dialog-buttons {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  padding: 8px 0 2px;
+  background: var(--portrait-config-bg, inherit);
+}
+
+.ginzzzu-portrait-config-dialog[data-portrait-theme="light"] .dialog-buttons button,
+.ginzzzu-portrait-config-dialog[data-portrait-theme="dark"] .dialog-buttons button {
+  color: var(--portrait-config-fg);
+  background: var(--portrait-config-surface);
+  border-color: var(--portrait-config-border);
+}
+
+.ginzzzu-portrait-config-dialog[data-portrait-theme] .ginzzzu-portrait-config :is(input, select, button) {
+  color: var(--portrait-config-fg, inherit);
+}
+
+.ginzzzu-portrait-config-dialog[data-portrait-theme="light"] .ginzzzu-portrait-config :is(input, select),
+.ginzzzu-portrait-config-dialog[data-portrait-theme="dark"] .ginzzzu-portrait-config :is(input, select) {
+  background: var(--portrait-config-input);
+  border-color: var(--portrait-config-border);
+}
+
+.ginzzzu-portrait-config-dialog[data-portrait-theme="light"] select,
+.ginzzzu-portrait-config-dialog[data-portrait-theme="light"] select option {
+  color-scheme: light;
+  color: #24292f;
+  background-color: #fff;
+}
+
+.ginzzzu-portrait-config-dialog[data-portrait-theme="dark"] select,
+.ginzzzu-portrait-config-dialog[data-portrait-theme="dark"] select option {
+  color-scheme: dark;
+  color: #eef0f4;
+  background-color: #171d24;
+}
+
+.ginzzzu-portrait-config-dialog .ginzzzu-portrait-config {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 12px;
+  container-type: inline-size;
+}
+
+.ginzzzu-portrait-config-dialog .ginzzzu-portrait-config .notes {
+  color: var(--portrait-config-fg, inherit);
+  opacity: 0.72;
+}
+
+.ginzzzu-portrait-config-dialog .portrait-config-topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 8px 0;
+  background: var(--portrait-config-bg, inherit);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--portrait-config-border);
+}
+
+.ginzzzu-portrait-config-dialog .portrait-config-tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.ginzzzu-portrait-config-dialog .portrait-config-tab {
+  width: auto;
+  padding: 6px 12px;
+  border: 1px solid var(--portrait-config-border);
+  border-radius: 5px;
+  background: var(--portrait-config-surface);
+  cursor: pointer;
+}
+
+.ginzzzu-portrait-config-dialog .portrait-config-tab.is-active {
+  border-color: var(--portrait-config-accent);
+  box-shadow: inset 0 -3px var(--portrait-config-accent);
+  font-weight: 700;
+}
+
+.ginzzzu-portrait-config-dialog .emotion-count {
+  opacity: 0.7;
+  margin-left: 4px;
+}
+
+.ginzzzu-portrait-config-dialog .portrait-theme-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.ginzzzu-portrait-config-dialog .portrait-theme-select {
+  width: auto;
+  min-width: 100px;
+}
+
+.ginzzzu-portrait-config-dialog .portrait-config-panel[hidden] {
+  display: none;
+}
+
+.ginzzzu-portrait-config-dialog .portrait-config-panel[data-config-panel="portrait"] {
+  padding: 4px 2px;
+}
+
+.ginzzzu-portrait-config-dialog .emotions-section {
+  min-width: 0;
+}
+
+.ginzzzu-portrait-config-dialog .emotions-section .section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.ginzzzu-portrait-config-dialog .emotions-section .section-title {
+  margin: 0;
+}
+
+.ginzzzu-portrait-config-dialog .emotion-heading-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.ginzzzu-portrait-config-dialog .emotion-show-standard {
+  margin: 0;
+}
+
+.ginzzzu-portrait-config-dialog .emotions-workspace {
+  display: grid;
+  grid-template-columns: minmax(245px, 36%) minmax(0, 1fr);
+  gap: 12px;
+  min-height: 0;
+  height: min(410px, calc(100vh - 220px));
+}
+
+.ginzzzu-portrait-config-dialog .emotions-sidebar,
+.ginzzzu-portrait-config-dialog .emotion-detail-panel {
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--portrait-config-border);
+  border-radius: 6px;
+  background: var(--portrait-config-surface);
+}
+
+.ginzzzu-portrait-config-dialog .emotions-sidebar {
+  display: flex;
+  flex-direction: column;
+}
+
+.ginzzzu-portrait-config-dialog .emotion-base-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  margin: 5px 5px 0;
+  padding: 5px 6px;
+  border: 1px solid var(--portrait-config-border);
+  border-radius: 5px;
+}
+
+.ginzzzu-portrait-config-dialog .emotion-base-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ginzzzu-portrait-config-dialog .emotion-base-label i {
+  margin-right: 5px;
+}
+
+.ginzzzu-portrait-config-dialog .emotion-activate-btn {
+  flex: 0 0 22px;
+  width: 22px;
+  min-width: 0;
+  height: 28px;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  color: var(--portrait-config-fg, inherit);
+}
+
+.ginzzzu-portrait-config-dialog .emotion-activate-btn i {
+  margin: 0;
+  opacity: 0.35;
+}
+
+.ginzzzu-portrait-config-dialog .emotion-activate-btn.is-active {
+  color: var(--portrait-config-accent) !important;
+}
+
+.ginzzzu-portrait-config-dialog .emotion-activate-btn.is-active i {
+  opacity: 1;
+}
+
+.ginzzzu-portrait-config-dialog .emotion-base-row.is-active-emotion,
+.ginzzzu-portrait-config-dialog .ginzzzu-emotion-item.is-active-emotion {
+  border-color: var(--portrait-config-accent);
+}
+
+.ginzzzu-portrait-config-dialog .emotions-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 5px;
+}
+
+.ginzzzu-portrait-config-dialog .ginzzzu-emotion-item {
+  display: block;
+  margin: 0 0 4px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  animation: none;
+}
+
+.ginzzzu-portrait-config-dialog .ginzzzu-emotion-item.is-selected {
+  border-color: var(--portrait-config-accent);
+  background: var(--portrait-config-surface);
+}
+
+.ginzzzu-portrait-config-dialog .emotion-list-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding: 3px;
+  gap: 3px;
+}
+
+.ginzzzu-portrait-config-dialog .emotion-select-btn {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: 7px;
+  padding: 2px;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.ginzzzu-portrait-config-dialog .emotion-select-btn:focus-visible,
+.ginzzzu-portrait-config-dialog .portrait-config-tab:focus-visible {
+  outline: 2px solid var(--portrait-config-accent);
+  outline-offset: 2px;
+}
+
+.ginzzzu-portrait-config-dialog .emotion-list-image {
+  width: 35px;
+  height: 35px;
+  flex: 0 0 35px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--portrait-config-surface);
+}
+
+.ginzzzu-portrait-config-dialog .emotion-list-thumbnail {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.ginzzzu-portrait-config-dialog .emotion-list-thumbnail:not([src]),
+.ginzzzu-portrait-config-dialog .emotion-list-image:has(.emotion-list-thumbnail[src]) i {
+  display: none;
+}
+
+.ginzzzu-portrait-config-dialog .emotion-list-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ginzzzu-portrait-config-dialog .emotion-list-name,
+.ginzzzu-portrait-config-dialog .emotion-list-path {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ginzzzu-portrait-config-dialog .emotion-list-path {
+  font-size: 0.8em;
+  opacity: 0.7;
+}
+
+.ginzzzu-portrait-config-dialog .emotion-action-buttons {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 0;
+}
+
+.ginzzzu-portrait-config-dialog .emotion-action-buttons button {
+  flex: 0 0 22px;
+  width: 22px;
+  min-width: 0;
+  height: 28px;
+  margin: 0 !important;
+  background: transparent !important;
+  border: 0 !important;
+  color: var(--portrait-config-fg, inherit);
+  padding: 0 !important;
+}
+
+.ginzzzu-portrait-config-dialog .emotion-action-buttons button:hover {
+  background: var(--portrait-config-border) !important;
+}
+
+.ginzzzu-portrait-config-dialog .emotion-add-btn {
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  line-height: 1;
+  background: var(--portrait-config-surface) !important;
+  border: 1px solid var(--portrait-config-border) !important;
+  color: var(--portrait-config-fg, inherit);
+}
+
+.ginzzzu-portrait-config-dialog .emotion-add-btn i {
+  margin: 0;
+}
+
+.ginzzzu-portrait-config-dialog .emotion-detail-panel {
+  overflow-y: auto;
+  padding: 12px;
+}
+
+.ginzzzu-portrait-config-dialog .emotions-list .emotion-content {
+  display: none;
+}
+
+.ginzzzu-portrait-config-dialog .emotion-detail-panel .emotion-content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: none;
+  overflow: visible;
+  opacity: 1;
+  transition: none;
+}
+
+.ginzzzu-portrait-config-dialog .emotion-editor-heading {
+  margin: 4px 0 0;
+  padding: 0 0 5px;
+  border-bottom: 1px solid var(--portrait-config-border);
+  color: var(--portrait-config-accent);
+  font-size: 1em;
+}
+
+.ginzzzu-portrait-config-dialog .emotion-detail-panel .form-group {
+  display: block;
+  min-width: 0;
+  margin: 0;
+}
+
+.ginzzzu-portrait-config-dialog .emotion-detail-panel .form-group > label {
+  display: block;
+  margin-bottom: 4px;
+}
+
+.ginzzzu-portrait-config-dialog .emotion-detail-panel .form-group > input,
+.ginzzzu-portrait-config-dialog .emotion-detail-panel .form-group > select,
+.ginzzzu-portrait-config-dialog .emotion-detail-panel .form-fields {
+  width: 100%;
+}
+
+.ginzzzu-portrait-config-dialog .emotion-detail-panel .emotion-row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: end;
+}
+
+.ginzzzu-portrait-config-dialog .emotion-detail-panel .emotion-identity-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+}
+
+.ginzzzu-portrait-config-dialog .emotion-detail-panel .emotion-row .form-group {
+  flex: 1 1 130px;
+  min-width: 0;
+}
+
+.ginzzzu-portrait-config-dialog .emotion-empty-state {
+  margin: 0;
+  opacity: 0.7;
+}
+
+@container (max-width: 650px) {
+  .ginzzzu-portrait-config-dialog .emotions-workspace {
+    grid-template-columns: minmax(220px, 40%) minmax(0, 1fr);
+  }
+  .ginzzzu-portrait-config-dialog .emotion-list-path {
+    display: none;
+  }
+}
+
+@container (max-width: 500px) {
+  .ginzzzu-portrait-config-dialog .emotions-workspace {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 120px minmax(0, 1fr);
+    min-height: 0;
+    height: min(410px, calc(100vh - 220px));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ginzzzu-portrait-config-dialog * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }
