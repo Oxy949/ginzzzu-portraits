@@ -2,7 +2,7 @@
   "id": "ginzzzu-portraits",
   "title": "Ginzzzu's Portraits & NPC Dock",
   "description": "System-agnostic actor's portraits and NPC dock.",
-  "version": "2.6.1",
+  "version": "#{VERSION}#",
   "library": "false",
   "socket": true,
   "compatibility": {
@@ -51,9 +51,9 @@
       "path": "lang/ru.json"
     }
   ],
-  "url": "https://github.com/Oxy949/ginzzzu-portraits",
-  "manifest": "https://github.com/Oxy949/ginzzzu-portraits/releases/latest/download/module.json",
-  "download": "https://github.com/Oxy949/ginzzzu-portraits/releases/download/2.6.1/module.zip",
+  "url": "#{URL}#",
+  "manifest": "#{MANIFEST}#",
+  "download": "#{DOWNLOAD}#",
   "license": "MIT",
   "readme": "README.md",
   "media": [
